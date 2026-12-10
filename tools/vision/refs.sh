@@ -3,7 +3,7 @@
 # CPU only; the text model is mapped, not copied. Output: refs/vision/<case>/ (gitignored).
 set -e
 cd "$(dirname "$0")/../.."
-D="$HOME/Downloads"
+D="$HOME/fast-models"
 M="$D/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 P="$D/Qwen4-35B-A3B-mmproj-BF16.gguf"
 R=refs/vision

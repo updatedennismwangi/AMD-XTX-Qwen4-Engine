@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Corpora of TODO 9.1b: token files and the list of scored sets under refs/q91b/.
 
-  text   the first 3,072 tokens of ~/Tiel/prompts/long.txt (= the corpus of 9.1; its references exist in refs/q91*)
+  text   the first 3,072 tokens of ~/bench-prompts/long.txt (= the corpus of 9.1; its references exist in refs/q91*)
   code   Rust source: crates/engine/src/decode.rs at commit be1d63d, the first 4,096 tokens
   agent  a coding-agent conversation through the chat template: system prompt, four tools, reasoning, tool
          calls, tool results (files of this repository at be1d63d, a test log), answers. The assistant text was
@@ -117,7 +117,7 @@ test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    long_ids = tokenize(open(os.path.expanduser("~/Tiel/prompts/long.txt"), encoding="utf-8").read())
+    long_ids = tokenize(open(os.path.expanduser("~/bench-prompts/long.txt"), encoding="utf-8").read())
     code_ids = tokenize(show("crates/engine/src/decode.rs"))
     req = agent()
     json.dump(req, open(os.path.join(OUT, "agent.json"), "w"), indent=1)

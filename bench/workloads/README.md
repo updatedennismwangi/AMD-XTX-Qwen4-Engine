@@ -1,7 +1,7 @@
 # Benchmark workloads (TODO B3)
 
 `bench-endpoint --prompts NAME,…` looks a name up here first (`NAME.json`, then `NAME.txt`), then in
-`~/Tiel/prompts/NAME.txt` (the baseline's prompt files). Every run records path, size and SHA-256 of each
+`$BENCH_PROMPTS` (default `~/bench-prompts`). Every run records path, size and SHA-256 of each
 workload in its JSONL block (`run.workloads`). Sampling is always the protocol's (`bench/PROTOCOL.md`):
 512 tokens, temp 1.0, top_p 0.95, top_k 20, seed 1 … 5, `cache_prompt: false`.
 
@@ -11,10 +11,10 @@ Rendered prompt tokens, from `amd-engine render` and the server's own count (`--
 
 | Name | Tokens | Source |
 | --- | ---: | --- |
-| `reason` | 407 | `~/Tiel/prompts/reason.txt` |
-| `copy` | 1,307 | `~/Tiel/prompts/copy.txt` (the "1K" point) |
-| `long` | 19,505 | `~/Tiel/prompts/long.txt` (the "16K" point; kept instead of a new 16K file because the llama.cpp baseline has it) |
-| `long80k` | 65,291 | `~/Tiel/prompts/long80k.txt` (the "64K" point) |
+| `reason` | 407 | baseline prompt (not in this repository) |
+| `copy` | 1,307 | baseline prompt (not in this repository; the "1K" point) |
+| `long` | 19,505 | baseline prompt (not in this repository; the "16K" point, kept because the llama.cpp baseline has it) |
+| `long80k` | 65,291 | baseline prompt (not in this repository; the "64K" point) |
 | `long128k` | 127,998 | here; `tools/build-long128k.py` (llama.cpp memory / KV cache / batch / context source at 7466702, cut at a line to 128,000 tokens): 3,074 tokens of room at 131072 |
 | `long250k` | 249,978 | here; `tools/build-long128k.py 250000` (the same files, then graph, model, sampler and loader source at the same commit): for a context of 262144 (TODO T4), 12,166 tokens of room |
 

@@ -6,7 +6,7 @@
 A target above 128000 (TODO T4: 250000 for a context of 262144) appends more source files after the same
 ones and writes bench/workloads/long<TARGET / 1000>k.txt; the first 127,9xx tokens are long128k's text without its closing fence.
 
-Same shape as ~/Tiel/prompts/long80k.txt (an instruction, then llama.cpp C++ source in one code block),
+Same shape as ~/bench-prompts/long80k.txt (an instruction, then llama.cpp C++ source in one code block),
 but the KV cache / memory / batch / context files of ~/llama.cpp at a pinned commit, read with
 `git show` (the working tree is never touched). The text is cut at a line boundary so that the prompt,
 rendered as one user message by the engine's template (`amd-engine render`, CPU only), has

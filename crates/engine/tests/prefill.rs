@@ -375,7 +375,7 @@ fn prefill_profile() {
     assert!(last < ctx / cn && last * cn + cn.next_multiple_of(64) <= ctx);
     let n = (last + 1) * cn;
     let prompt = std::env::var_os("PF_PROMPT").map_or_else(
-        || Path::new(env!("HOME")).join("Tiel/prompts/long.txt"),
+        || Path::new(env!("HOME")).join("bench-prompts/long.txt"),
         |path| benchrun::repo().join(path),
     );
     let model = std::env::var_os("AMD_ENGINE_MODEL")

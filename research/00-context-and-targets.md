@@ -12,7 +12,7 @@ observed directly unless marked "estimate".
 - llama.cpp master runs it today. It is the baseline to beat (numbers below).
 - Goal: a single-purpose engine — one model, one GPU (RX 7900 XTX), this machine — with a Rust host.
 
-## The model files (all in `~/Downloads`)
+## The model files
 
 | File | Size | Content |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Fused tensors that differ from Qwen3.8-Flash-Next's GGUF layout:
 
 Route `qwen4-35b` in `~/.config/llm/llama-swap.yaml`, binary `~/llama.cpp-qwen4/build/bin/llama-server`
 (git worktree of `~/llama.cpp`, detached at origin/master a4e5552db, build 12980, Vulkan-only).
-Sweep results: `~/Tiel/results-qwen4-20261204-13*.tsv`, rows in `~/Tiel/sweeps/QWEN4-*.rows`.
+Sweep results: the upstream baseline's result TSVs and `QWEN4-*` sweep rows (not in this repository).
 
 | Config | Decode tok/s (copy / long 20K / reason) | Prefill tok/s |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ depth 3: 122–131 at 43 %); buffers at 131072: weights 19.2 GiB, KV q8_0 1.36 G
 | `~/llama.cpp-qwen4` | llama.cpp master worktree with Qwen4 support; the correctness reference and baseline | read; build tools for logit dumps; do not break the running route |
 | `~/llama.cpp` | same repo, branch `inkling-dspark` (used by the `inkling-mini` route) | do not switch branches |
 | `~/strata-Qwen/repo` | Strata, working tree from 2026-10-06 (production for Flash-Next); upstream at `origin/main` (v0.2.25) | read via `git show origin/main:<path>`; never modify the working tree |
-| `~/Tiel` | bench scripts, prompts (`prompts/`), sweep rows, result TSVs | reuse the prompt set so numbers are comparable |
+| upstream baseline dir | bench scripts, prompts, sweep rows, result TSVs | reuse the prompt set so numbers are comparable |
 | `~/.config/llm/llama-swap.yaml` | router on :8080 | the new engine is added as one more route when it is ready |
 
 ## Standing constraints

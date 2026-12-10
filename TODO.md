@@ -1,5 +1,9 @@
 # AMD-Engine — task list (from 2026-12-07)
 
+> Upstream development record (Maggus407/AMD-XTX-Qwen4-Engine), kept for provenance. It
+> describes that machine and the UD-IQ4_XS build; this fork's Ora 3.5bpw serving numbers are in
+> `README.md` and `bench/results/NEEDLE-20261210.md`.
+
 One model (Qwen4-35B-A3B, Unsloth UD-IQ4_XS), one GPU (Radeon RX 7900 XTX), this machine.
 "Next task" = the first unchecked box below. Tick boxes as they are finished and write the measured
 number next to the box. Work one independently benchmarked change at a time.
@@ -107,7 +111,7 @@ benchmarks or memory spill.
   download. Derived lossless layouts and small local indexes are allowed inside the memory budget.
   One exception by the user's decision (2026-12-07, M1): the MTP block of shard 1 is Qwen's update of that
   day (shard 1 SHA-256 `9ac1d6d2…bd1832`; the original `513d029c…` is kept in
-  `~/Downloads/Qwen4-35B-A3B-mtp-20261204/`, loadable through `AMD_ENGINE_MODEL`).
+  `~/fast-models/Qwen4-35B-A3B-mtp-20261204/`, loadable through `AMD_ENGINE_MODEL`).
 - Every risky change gets a switch and keeps the plain path. No grid-wide spin barrier between workgroups
   (guide p.7).
 - Benchmarks: `bench/PROTOCOL.md`; compare only against the frozen baseline, same prompts and seeds. Since
@@ -238,7 +242,7 @@ benchmarks or memory spill.
   margin met, GTT +0 MiB.
 - [x] L10 `console` (**parked by the user, 2026-12-07: not pursued now, kept in mind → section X**) GPU resets of `spec_equals_plain` next to the desktop (3 of 4 desktop runs, 0 of 2 console
   runs): `tools/console-repro.sh --gfx`, then the narrowing steps 2–5 in `TODO-history.md` (end of Phase 7).
-  `sudo systemctl enable --now ~/AMD-Engine/tools/devcoredump-saver.service` first. User's decision whether
+  `sudo systemctl enable --now tools/devcoredump-saver.service` first. User's decision whether
   to pursue; until then that test stays console-only. Related: Resizable BAR in the UEFI would lift the
   1 GiB host-visible heap.
 - [x] L11 `host` `logprobs`, `/v1/completions`, `/props` — only if the Qwen Code session (G2) asks for them.
@@ -285,7 +289,7 @@ Nothing below this section counts as a gain unless it is measured against B7.
   dirty flag (exists), size + SHA-256 of both GGUF shards (cached by size and mtime), chat-template hash,
   kernel / Mesa / `linux-firmware` versions, power level (exists), CPU governor and EPP, context, KV format,
   sampling, seed list, speculation mode, VRAM and GTT before / after. For `examples/bench.rs` and for an
-  endpoint runner inside the repo (today `~/Tiel/bench_request.py`; its rows carry no metadata).
+  endpoint runner inside the repo (today the baseline's `bench_request.py`; its rows carry no metadata).
   **Done 2026-12-07 (no GPU):** new crate `crates/benchrun`. `Jsonl::create` writes the block as line 1
   (`"type": "env"`), rows follow as they are measured (flushed per line), `end()` closes with VRAM / GTT,
   wall time and the summary. Block: argv, commit + dirty flag + dirty files, both shards' size + SHA-256
@@ -295,7 +299,7 @@ Nothing below this section counts as a gain unless it is measured against B7.
   ones), VRAM / visible / GTT and power level (card found by vendor + VRAM size, not `card1`), and `run`.
   `examples/bench.rs` writes the JSONL beside its TSV (all three modes; `run` = ctx, KV, depth, margins,
   shortlist, ring, prefill mode, sampling, seeds, VRAM / GTT before and after the load, dispatches).
-  `bench-endpoint` replaces `~/Tiel/bench_request.py` + its loop (same body, warm-up, copy / long /
+  `bench-endpoint` replaces the baseline's `bench_request.py` + its loop (same body, warm-up, copy / long /
   reason × seeds 1–5) for any route; it puts the server's `/v1/models` entry into `run.server` (through
   `/upstream/<model>/` on llama-swap), and the engine server now reports `meta.engine` there: KV format,
   depth, margins, shortlist, idle unload, binary path + mtime. `bench-env` prints the block alone (14 s
@@ -334,7 +338,7 @@ Nothing below this section counts as a gain unless it is measured against B7.
   127,998 rendered tokens, 3,074 of room at 131072); 1K / 16K / 64K are `copy` 1,307, `long` 19,505
   (instead of a new 16K file: the llama.cpp baseline has it) and `long80k` 65,291. `bench-endpoint
   --prompts` finds names in `bench/workloads/` (`.json` = replay with the protocol's sampling over it,
-  `stream` dropped; `.txt` = one user message) before `~/Tiel/prompts/`, and records path, size and SHA-256
+  `stream` dropped; `.txt` = one user message) before the fallback prompt dir (`$BENCH_PROMPTS`, default `~/bench-prompts`), and records path, size and SHA-256
   of each in `run.workloads` (checked against the mock). `--test http bench_workloads`: the server takes
   all four at 131072 with the full 512 tokens of room. Not yet run on the card → B7.
 - [x] B4 `host` Per-round host timeline in `spec::Stats`: PLE gather, step-buffer write, submit, wait, readback
@@ -778,7 +782,7 @@ for free and the trunk verifies it as it verifies MTP drafts.
   `3,auto`; flat k ≥ 3 gives the most suffix rounds, `auto` is the serving policy; `""` = MTP only); the
   forced rejection spoils suffix drafts like MTP ones, tokens must equal plain decoding, MTP drafts the
   reference pass; the report shows suffix rounds and accepted drafts per run. Run: log out of the compositor,
-  Ctrl+Alt+F3, `~/AMD-Engine/tools/console-repro.sh` (≈ 3× the old runtime). Already settled elsewhere:
+  Ctrl+Alt+F3, `tools/console-repro.sh` (≈ 3× the old runtime). Already settled elsewhere:
   sessions cannot see each other's index (it lives inside one `generate` call, built from that request's
   sequence), CPU overhead 0.16 µs per token (C2), net tok/s on the Qwen workloads +10 / +5 % with no loss
   on reasoning text (C4, Q3). Cancellation (added 2026-12-07 evening, compiled, not run): in the greedy
@@ -2546,7 +2550,7 @@ The eleven cited papers exist and carry the cited figures (W2, which lists what 
 ## V — Vision encoder (user request 2026-12-09, after the Reddit feedback)
 
 Image input through `/v1/chat/completions`. The tower is the unmodified Qwen3-VL ViT of
-`~/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf` (903 MB, 27 blocks, width 1152, 16 heads, 2×2 merger → 2048;
+`~/fast-models/Qwen4-35B-A3B-mmproj-BF16.gguf` (903 MB, 27 blocks, width 1152, 16 heads, 2×2 merger → 2048;
 `research/01` §13). Reference: llama.cpp's mtmd (`tools/mtmd/models/qwen3vl.cpp`). Constraints that shape
 everything below: 0.36–0.66 GiB of device heap is free beside the text model, so the vision weights stay in
 host memory and the activations alias the prefill scratch; a text-only sequence must run exactly the
@@ -2758,7 +2762,7 @@ then p += max(nx, ny)). Defaults as the llama.cpp route: 1024 tokens per image. 
   Closed: on by default with a reserve of 256 MiB; `--vision-reserve 1048576` is the form before.
 - [x] V9 `host` `amd-engine` route with `--mmproj`; README; decisions log.
   **Done 2026-12-09 (user).** `~/.config/llm/llama-swap.yaml`: the route starts with
-  `--mmproj ~/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf` (262144, 1024 tokens per image); the binary was
+  `--mmproj ~/fast-models/Qwen4-35B-A3B-mmproj-BF16.gguf` (262144, 1024 tokens per image); the binary was
   rebuilt after V10's change. README: the flag. Not run through llama-swap yet.
 
 ## AV — Video and audio input (user request 2026-12-09)

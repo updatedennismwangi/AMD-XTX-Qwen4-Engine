@@ -189,7 +189,7 @@ fn gdn_long() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let mut ids = tok.encode(&text, true);
     ids.truncate(n);
     let r = Reference::new(&w, Opts::default());

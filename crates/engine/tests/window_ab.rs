@@ -56,7 +56,7 @@ fn window_ab() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(12000).collect();
     assert_eq!(ids.len(), 12000, "prompt too short");
     let g = Gpu::new().unwrap();

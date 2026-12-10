@@ -1,4 +1,4 @@
-# /home/user/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf
+# Qwen4-35B-A3B-mmproj-BF16.gguf (local path omitted)
 version=3 tensors=334 kv=28
 general.architecture = 'clip'
 general.type = 'mmproj'

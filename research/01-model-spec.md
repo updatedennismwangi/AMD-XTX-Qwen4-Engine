@@ -3,7 +3,7 @@
 Derived from llama.cpp `origin/master` (contains `74e7f4465 model: qwen4 (#33626)`, `7dca4a8da` PLE conv,
 `d35dc4d9e GDN: use replay instead of rollback (#31669)`) and from the GGUF headers of
 `Qwen4-35B-A3B-UD-IQ4_XS-0000{1,2}-of-00002.gguf` + `Qwen4-35B-A3B-mmproj-BF16.gguf`.
-All `path:line` references are into `origin/master` of `/home/user/llama.cpp`
+All `path:line` references are into `origin/master` of `~/llama.cpp`
 (read with `git show origin/master:<path>`). Nothing here was checked against the HF/PyTorch reference.
 **Executed 2026-12-04 (Phase 3):** the Rust CPU reference (`crates/reference`) built from sections 3–9 matches
 llama.cpp's CPU backend tensor by tensor (≤ 1e-6 relative per layer when llama.cpp's activation rounding is

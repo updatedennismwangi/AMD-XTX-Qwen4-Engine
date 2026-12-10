@@ -1,7 +1,8 @@
 # AMD-Engine
 
-Own inference engine for exactly one model (Qwen4-35B-A3B, Unsloth UD-IQ4_XS, GGUF arch `qwen4exp`)
-on exactly one GPU (Radeon RX 7900 XTX, gfx1100) on this machine. Rust host, hand-written GPU kernels.
+Own inference engine for exactly one model (Qwen4-35B-A3B, Ora 3.5bpw GGUF, arch `qwen4exp`) on exactly
+one GPU (Radeon RX 7900 XTX, gfx1100) on the development machine (Debian 13, Mesa RADV 26.1.6). Rust
+host, hand-written GPU kernels.
 
 - `TODO.md` is the plan. "Next task" means the first unchecked box. Tick boxes and note measured numbers there.
 - `TODO-history.md` is the frozen plan up to 2026-12-07: how every subsystem was built, each measured number, what was tried and dropped. `TODO.md` cites its box numbers as "old N.N"; read that box before touching the subsystem.
@@ -15,13 +16,10 @@ on exactly one GPU (Radeon RX 7900 XTX, gfx1100) on this machine. Rust host, han
 - hipEngine is AGPL-3.0: ideas only, never code. llama.cpp and Strata (MIT) and hipfire (Apache-2.0) may be reused with attribution.
 - A kernel is not "faster" until it matches the CPU reference and, for any number-format change, passes the KL gate.
 - `sudo` needs the user's password: ask the user to run such commands with `! sudo …`.
-- Keep everything under `/home`. Context sizes are 65536, 131072 or 262144: the Qwen Code route (`amd-engine` in llama-swap) serves 262144 with the tiered K/V cache (TODO T2); tests, gates and benchmarks stay at 131072 (65536 for the F16 parity configuration) unless a box says otherwise.
+- Keep everything under `/home`. This fork serves 524288 by default (65536 … 524288 accepted); tests, gates and benchmarks stay at 131072 (65536 for the F16 parity configuration) unless a box says otherwise.
 
 ## Publishing
 
-The public repository is a separate clone (`~/AMD-Engine-public`) with its own history; this repository has no
-remote. "Push" means `tools/publish/publish.sh -m "summary" [--push]`: it exports HEAD without `bench/results/`
-and `tools/publish/`, replaces the login name, and refuses to go on if a personal term, an e-mail address or new
-desktop details are left (`tools/publish/{hard,soft}.txt`). Never copy files there by hand and never push from
-here. Keep machine-specific detail (desktop programs, monitors, host and user names) out of tracked files; raw
-logs belong under `bench/results/`, which stays private.
+This fork publishes the `qwen4-ora` branch to its own public repository. Keep machine-specific detail
+(desktop programs, monitors, host and user names) out of tracked files, sanitize local paths before pushing,
+and keep raw logs under `bench/results/` unpublished.

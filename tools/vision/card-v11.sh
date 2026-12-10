@@ -23,7 +23,7 @@ if ((used > 3072)); then
     echo "$used MiB of VRAM in use: a model is loaded. Run 'llm down' first." >&2
     exit 1
 fi
-D=$HOME/Downloads
+D=$HOME/fast-models
 export AMD_ENGINE_MODEL=${AMD_ENGINE_MODEL:-$D/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}
 MMPROJ=$D/Qwen4-35B-A3B-mmproj-BF16.gguf
 unset PF_MAX_TOK PF_F16 PF_EXACT PF_ATTN_WMMA PF_MOE_MV

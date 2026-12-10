@@ -2,6 +2,11 @@
 
 **7 December 2026 · Qwen Code through llama-swap · Radeon RX 7900 XTX**
 
+> Upstream development record (Maggus407/AMD-XTX-Qwen4-Engine), kept for provenance. It
+> describes that machine and the UD-IQ4_XS build; this fork's Ora 3.5bpw serving numbers are in
+> `README.md` and `bench/results/NEEDLE-20261210.md`.
+
+
 The saved endpoint runs delivered **242–246 generated tokens/s** at the median. On the first 19,505-token request, the loaded engine spent **8.28 s processing the prompt** and **2.23 s generating 512 tokens**. For coding turns with long histories, keeping reusable prompt state is the fastest way to avoid that wait. For sustained decode, the clearest GPU opportunity is sharing expert work across speculative verification columns. [Raw endpoint results](bench/results/server-20261206/endpoint-spec2-margins-q8-high.jsonl) · [Benchmark notes](TODO-history.md#L469)
 
 | Workload | Median generated tokens/s | First prompt processing time |

@@ -1,7 +1,7 @@
 //! HTTP routes (TODO 8.1), shaped like llama-server's where clients and the bench scripts read them:
 //!
 //! * `POST /v1/chat/completions` — streaming (SSE) and non-streaming; `reasoning_content` apart from
-//!   `content`; `timings` as llama-server reports them (`~/Tiel/bench_request.py` reads those).
+//!   `content`; `timings` as llama-server reports them (the baseline's `bench_request.py` reads those).
 //! * `GET /v1/models`, `GET /health`, `GET /metrics` (Prometheus text)
 //! * `POST /tokenize`, `POST /detokenize`, `POST /apply-template`
 //!

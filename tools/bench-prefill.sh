@@ -13,7 +13,7 @@ if [[ $(<"$gpu/power_dpm_force_performance_level") != high ]]; then
     exit 1
 fi
 
-export AMD_ENGINE_MODEL=${AMD_ENGINE_MODEL:-$HOME/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}
+export AMD_ENGINE_MODEL=${AMD_ENGINE_MODEL:-$HOME/fast-models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}
 unset PF_F16 PF_EXACT PF_ATTN_WMMA PF_MOE_MV
 unset PF_DENSE_CORRECTION PF_EXPERT_CORRECTION PF_MTP_BATCH PF_INT2 PF_INT2_OFF
 out=bench/results/prefill-$(date +%Y%m%d-%H%M%S)

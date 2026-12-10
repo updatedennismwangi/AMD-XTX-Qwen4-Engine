@@ -5,7 +5,7 @@ Scope: engineering knowledge from Strata that is relevant to a new Rust + GPU-ke
 
 ## 0. Sources, method, and what was NOT covered
 
-- Source tree: `/home/user/strata-Qwen/repo`, ref `origin/main` = `781d7d55a` (v0.2.25, 2026-12-03). All `path:line`
+- Source tree: `~/strata-Qwen/repo`, ref `origin/main` = `781d7d55a` (v0.2.25, 2026-12-03). All `path:line`
   citations are at that ref unless prefixed `PR:`.
 - `PR:` = ref `origin/pr-7790` (head `d11b822d1`, 5 commits on top of `origin/main`; fetched successfully into a separate
   ref, working tree untouched). Diffstat: 18 files, +815 / -109.

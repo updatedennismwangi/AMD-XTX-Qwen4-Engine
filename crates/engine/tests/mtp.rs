@@ -126,7 +126,7 @@ fn cache_append_equals_full() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/copy.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/copy.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(301).collect();
     let eog = [tok.token_id("<|im_end|>").unwrap()];
     let g = Gpu::new().unwrap();

@@ -33,7 +33,7 @@ restore_level() {
         systemctl stop amdgpu-perf-high.service || true
     fi
 }
-D=$HOME/Downloads
+D=$HOME/fast-models
 export AMD_ENGINE_MODEL=${AMD_ENGINE_MODEL:-$D/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}
 MMPROJ=$D/Qwen4-35B-A3B-mmproj-BF16.gguf
 unset PF_MAX_TOK PF_F16 PF_EXACT PF_ATTN_WMMA PF_MOE_MV

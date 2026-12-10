@@ -38,7 +38,7 @@ fn window_vs_steps() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(n).collect();
     assert_eq!(ids.len(), n, "prompt too short");
     let g = Gpu::new().unwrap();
@@ -244,7 +244,7 @@ fn window_profile() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(1600).collect();
     assert_eq!(ids.len(), 1600, "prompt too short");
     let g = Gpu::new().unwrap();
@@ -394,7 +394,7 @@ fn quiet_vs_step() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(N + TAIL).collect();
     assert_eq!(ids.len(), N + TAIL, "prompt too short");
     let g = Gpu::new().unwrap();
@@ -457,7 +457,7 @@ fn hc_plain_switch() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(N).collect();
     assert_eq!(ids.len(), N, "prompt too short");
     let g = Gpu::new().unwrap();

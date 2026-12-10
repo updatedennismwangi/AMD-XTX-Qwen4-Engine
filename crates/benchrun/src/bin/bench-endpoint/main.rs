@@ -1,4 +1,4 @@
-//! Endpoint benchmark runner (TODO B1; replaces `~/Tiel/bench_request.py` + its shell loop): the request
+//! Endpoint benchmark runner (TODO B1; replaces the upstream baseline's `bench_request.py` + its shell loop): the request
 //! shape of `bench/PROTOCOL.md` against any OpenAI endpoint (the engine, llama-swap, llama-server),
 //! results as JSONL with the environment block of [`benchrun`].
 //!
@@ -75,11 +75,14 @@ pub struct Workload {
 
 fn workload(name: &str) -> Workload {
     let home = std::path::PathBuf::from(std::env::var("HOME").unwrap());
+    let prompts = std::env::var("BENCH_PROMPTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| home.join("bench-prompts"));
     let own = repo().join("bench/workloads");
     for path in [
         own.join(format!("{name}.json")),
         own.join(format!("{name}.txt")),
-        home.join(format!("Tiel/prompts/{name}.txt")),
+        prompts.join(format!("{name}.txt")),
     ] {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
@@ -101,7 +104,7 @@ fn workload(name: &str) -> Workload {
         };
     }
     die(format!(
-        "workload {name:?}: none of {0}/{name}.json, {0}/{name}.txt, ~/Tiel/prompts/{name}.txt",
+        "workload {name:?}: none of {0}/{name}.json, {0}/{name}.txt, $BENCH_PROMPTS/{name}.txt",
         own.display()
     ))
 }

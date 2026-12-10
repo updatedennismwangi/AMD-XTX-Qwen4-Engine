@@ -265,8 +265,8 @@ server on.
 | `crates/server` | the OpenAI-compatible server |
 | `crates/gguf`, `model`, `tokenizer`, `template`, `quant` | file format, configuration, tokenizer, chat template, block formats |
 | `crates/reference` | CPU reference the kernels are checked against |
-| `TODO.md`, `TODO-history.md` | the plan, every measurement, and what was tried and dropped |
-| `research/` | specifications, prior art and audits |
+| `TODO.md`, `TODO-history.md` | upstream's development log, inherited with the fork: the plan, every measurement, and what was tried and dropped |
+| `research/` | upstream's specifications, prior art and audits, inherited with the fork |
 
 ## Let an AI agent set it up
 

@@ -105,7 +105,7 @@ fn spec_equals_plain() {
         let (file, cut) = name.split_once('@').unwrap_or((name, ""));
         let mut text = std::fs::read_to_string(
             Path::new(home)
-                .join("Tiel/prompts")
+                .join("bench-prompts")
                 .join(format!("{file}.txt")),
         )
         .unwrap();
@@ -462,7 +462,7 @@ fn two_turns() {
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();
     let file =
-        |f: &str| std::fs::read_to_string(Path::new(home).join("Tiel/prompts").join(f)).unwrap();
+        |f: &str| std::fs::read_to_string(Path::new(home).join("bench-prompts").join(f)).unwrap();
     let one = |s: &str| tok.encode(s, true)[0];
     let eog = [one("<|im_end|>"), one("<|endoftext|>")];
     let g = Gpu::new().unwrap();
@@ -618,7 +618,7 @@ fn slots() {
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();
     let file =
-        |f: &str| std::fs::read_to_string(Path::new(home).join("Tiel/prompts").join(f)).unwrap();
+        |f: &str| std::fs::read_to_string(Path::new(home).join("bench-prompts").join(f)).unwrap();
     let one = |s: &str| tok.encode(s, true)[0];
     let eog = [one("<|im_end|>"), one("<|endoftext|>")];
     let chat = |user: &str| {

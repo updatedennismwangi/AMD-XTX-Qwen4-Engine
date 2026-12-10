@@ -6,7 +6,7 @@
 # The text corpus reuses refs/q91 and refs/q91vk (made the same way on 2026-12-07).
 set -e
 cd "$(dirname "$0")/../.."
-M="$HOME/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+M="$HOME/fast-models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 R=refs/q91b
 case "$1" in
   cpu) BIN=tools/tensor-dump/tensor-dump;    SYS=lcpu; EXTRA="--kv f16 --threads 16"; OLD=refs/q91 ;;

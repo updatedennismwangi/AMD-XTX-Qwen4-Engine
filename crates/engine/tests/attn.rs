@@ -1,6 +1,6 @@
 //! Attention layer on the GPU vs the CPU oracle (`reference`, Act::F32 with F16 KV), the 10 trunk attention
 //! layers and the MTP block (40). Prompt: the first `ATTN_TOKENS` (default 2600) tokens of
-//! `~/Tiel/prompts/long.txt`, so the last ~550 tokens run with an active top-512 block selection.
+//! `~/bench-prompts/long.txt`, so the last ~550 tokens run with an active top-512 block selection.
 //! Each layer runs token by token from an empty cache with the oracle's traced input (`hc_mixed-N#0`);
 //! the cache, ring and pooled keys stay on the device between tokens.
 //! `cargo test -p engine --release --test attn -- --ignored --nocapture`
@@ -133,7 +133,7 @@ fn attn_vs_reference() {
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
-        std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts/long.txt")).unwrap();
+        std::fs::read_to_string(Path::new(env!("HOME")).join("bench-prompts/long.txt")).unwrap();
     let n_want: usize = std::env::var("ATTN_TOKENS")
         .ok()
         .and_then(|v| v.parse().ok())

@@ -72,7 +72,7 @@ fn corpus() -> Vec<String> {
     // the real bench prompts
     for p in ["copy", "reason", "long", "novel", "doc"] {
         if let Ok(s) =
-            std::fs::read_to_string(Path::new(env!("HOME")).join(format!("Tiel/prompts/{p}.txt")))
+            std::fs::read_to_string(Path::new(env!("HOME")).join(format!("bench-prompts/{p}.txt")))
         {
             v.push(s);
         }
