@@ -1,5 +1,7 @@
 # AMD-Engine — Qwen4-35B-A3B at 300 tok/s on the RX 7900 XTX (Ora 3.5bpw)
 
+![Engine console: 301.5 tok/s decode, 4,370 tok/s prefill, 524,288 context, 4.66 GiB VRAM free](docs/console-best.jpeg)
+
 An inference engine for exactly one model on one GPU family:
 **Qwen4-35B-A3B Ora 3.5bpw** (mixed IQ2/IQ3/Q4_K/Q5_K/Q6_K/Q8_0/BF16 GGUF, arch `qwen4exp`) on the
 **Radeon RX 7900 XTX**; other RDNA3 cards are accepted but untested.
@@ -9,8 +11,6 @@ This fork of [Maggus407/AMD-XTX-Qwen4-Engine](https://github.com/Maggus407/AMD-X
 (MIT) is the Ora 3.5bpw serving configuration: the same engine, retargeted to the Ora GGUF, with
 Q4_0 K/V on the card, 524288 context by default, the PLE table pinned in host RAM, and the live
 console. Upstream is the place for the general engine and its other branches.
-
-![Engine console: 301.5 tok/s decode, 4,370 tok/s prefill, 524,288 context, 4.66 GiB VRAM free](docs/console.jpeg)
 
 **At a glance:** 301.5 tok/s decode and 4,370 tok/s prefill on a live 32K request; decode runs
 260–310 tok/s through the short and mid contexts (~200 at 350K, ~150 at the full 524,288), while
