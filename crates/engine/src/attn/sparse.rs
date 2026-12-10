@@ -33,28 +33,23 @@ impl AttnKernels {
         if hot == self.hot {
             return Ok(());
         }
-        assert!(!self.xp_sparse, "xp_attn_sparse has no tiered form");
-        for k in self.ring.take().into_iter().flatten().flatten() {
+        for k in self.ring.take().into_iter().flatten() {
             gpu.destroy_kernel(k);
         }
         if hot != 0 {
-            let form = |name: &'static str, spv: &'static [u8], s: &[u32]| -> Result<[Kernel; 2]> {
-                Ok([
-                    gpu.kernel(name, spv, 32, &[&[0, hot], s].concat())?,
-                    gpu.kernel(name, spv, 32, &[&[1, hot], s].concat())?,
-                ])
-            };
-            let prep = form("attn_prep", kernels::ATTN_PREP, &[(self.mpos != 0) as u32])?;
-            let sparse = form(
-                "attn_sparse",
-                kernels::ATTN_SPARSE,
-                &[slots, super::record::sparse_ahead()],
+            let prep = gpu.kernel(
+                "attn_prep",
+                kernels::ATTN_PREP,
+                32,
+                &[hot, (self.mpos != 0) as u32],
             )?;
+            let sparse = gpu.kernel("attn_sparse", kernels::ATTN_SPARSE, 32, &[hot, slots])?;
             // built without a slot cache too (never recorded then)
-            let promote = form(
+            let promote = gpu.kernel(
                 "attn_promote",
                 kernels::ATTN_PROMOTE,
-                &[slots.max(SLOTS_MIN)],
+                32,
+                &[hot, slots.max(SLOTS_MIN)],
             )?;
             self.ring = Some([prep, sparse, promote]);
         }
@@ -68,13 +63,8 @@ impl AttnKernels {
     /// [`AttnKernels::set_hot`] and before anything is recorded.
     pub fn set_mrope(&mut self, gpu: &Gpu, mpos: u64) -> Result<()> {
         assert!(self.ring.is_none() && mpos != 0);
-        let prep = [
-            gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[0, 0, 1])?,
-            gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[1, 0, 1])?,
-        ];
-        for k in std::mem::replace(&mut self.prep, prep) {
-            gpu.destroy_kernel(k);
-        }
+        let prep = gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[0, 1])?;
+        gpu.destroy_kernel(std::mem::replace(&mut self.prep, prep));
         self.mpos = mpos;
         Ok(())
     }
@@ -84,21 +74,21 @@ impl AttnKernels {
         self.hot != 0 && self.shallow
     }
 
-    fn form(&self, i: usize, q8: bool) -> &Kernel {
+    fn form(&self, i: usize) -> &Kernel {
         match &self.ring {
-            Some(ring) if !self.shallow() => &ring[i][q8 as usize],
-            _ => [&self.prep, &self.sparse][i].get(q8 as usize).unwrap(),
+            Some(ring) if !self.shallow() => &ring[i],
+            _ => [&self.prep, &self.sparse][i],
         }
     }
 
     /// `attn_prep` for the caches served: the ring form, or the plain one (untiered, shallow).
-    pub(crate) fn prep_k(&self, q8: bool) -> &Kernel {
-        self.form(0, q8)
+    pub(crate) fn prep_k(&self) -> &Kernel {
+        self.form(0)
     }
 
     /// `attn_sparse`, as [`AttnKernels::prep_k`].
-    pub(crate) fn sparse_k(&self, q8: bool) -> &Kernel {
-        self.form(1, q8)
+    pub(crate) fn sparse_k(&self) -> &Kernel {
+        self.form(1)
     }
 
     /// [`AttnKernels::record_topk`] for the caches served: while shallow, `attn_topk` over score arrays
@@ -139,7 +129,7 @@ impl AttnKernels {
         sel: u64,
         nsel: u64,
         q: u64,
-        (kc, vc, q8): (u64, u64, bool),
+        (kc, vc): (u64, u64),
         part: u64,
         cols: u32,
     ) {
@@ -150,7 +140,7 @@ impl AttnKernels {
             sel,
             nsel,
             q,
-            (kc, vc, q8),
+            (kc, vc),
             (0, 0),
             (0, 0, 0),
             part,
@@ -168,14 +158,14 @@ impl AttnKernels {
         sel: u64,
         nsel: u64,
         q: u64,
-        (kc, vc, q8): (u64, u64, bool),
+        (kc, vc): (u64, u64),
         (kh, vh): (u64, u64),
         (smap, sk, sv): (u64, u64, u64),
         part: u64,
         cols: u32,
     ) {
         r.dispatch(
-            self.sparse_k(q8),
+            self.sparse_k(),
             [N_CHUNKS, 2 * cols, 1],
             &SparseArgs {
                 step,
@@ -244,7 +234,7 @@ impl AttnKernels {
             "kernels built for another ring size"
         );
         r.dispatch(
-            self.prep_k(cache.q8),
+            self.prep_k(),
             [23, 1, 1],
             &PrepArgs {
                 step: step + STEP_POS,
@@ -274,11 +264,11 @@ impl AttnKernels {
     pub fn destroy(self, gpu: &Gpu) {
         let (ring, win, sliced) = (self.ring, self.score_win, self.topk_sliced);
         let mm = self.iq16.into_iter().chain(self.score_mm);
-        let ring = ring.into_iter().flatten().flatten();
+        let ring = ring.into_iter().flatten();
         let one = [self.score, self.topk, self.topk_wide, self.combine];
         for k in ring
-            .chain(self.prep)
-            .chain(self.sparse)
+            .chain([self.prep])
+            .chain([self.sparse])
             .chain(one)
             .chain(win)
             .chain(sliced)

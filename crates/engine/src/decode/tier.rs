@@ -117,7 +117,6 @@ impl<'g> Decoder<'g> {
         AttnCache {
             ctx: self.ctx,
             base: 0,
-            q8: self.kv_q8,
             hot: self.kv_hot,
             host: 0,
             slots: self.kv_slots,
@@ -146,7 +145,7 @@ impl<'g> Decoder<'g> {
         }
         let (hot, c) = (self.kv_hot, self.cache_layout());
         assert!(to - from <= hot, "more cells than the ring holds");
-        let cell = AttnCache::cell_bytes(self.kv_q8);
+        let cell = crate::attn::KV_CELL_BYTES;
         // (first cell, cells) of the pieces that are contiguous in the ring
         let mut pieces = Vec::new();
         let mut at = from;

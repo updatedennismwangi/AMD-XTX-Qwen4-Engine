@@ -151,7 +151,7 @@ impl<'g> Decoder<'g> {
         // prep writes the cells; its query outputs are not needed (no projections for them: it reads
         // finite scratch and writes scratch)
         r.dispatch(
-            self.k.attn.prep_k(m.cache.q8),
+            self.k.attn.prep_k(),
             [23, nr, 1],
             &PrepArgs {
                 step: pf.pstep.addr + PS_ROUND + 16 * u64::from(offset / ATT_ROUND),

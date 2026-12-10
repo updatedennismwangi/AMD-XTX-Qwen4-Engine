@@ -91,10 +91,11 @@ fn parts(v: f32, split: bool) -> (u16, u16) {
 #[test]
 #[ignore = "needs the GPU"]
 fn gemm_vs_reference() {
-    let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
-    )
-    .unwrap();
+    let model_path = std::env::var_os("AMD_ENGINE_MODEL").map_or_else(
+        || Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"),
+        Into::into,
+    );
+    let m = Model::open(model_path).unwrap();
     // first tensor of every (type, K) pair among the matrices of shard 1 (the LM head and the token
     // embedding never go through the prefill GEMM)
     let mut cases: Vec<&gguf::TensorInfo> = Vec::new();

@@ -20,6 +20,7 @@ use crate::weights::DeviceWeights;
 use gguf::GgmlType;
 use gpu::{Arena, Args, Buffer, Commands, Gpu, Heap, Kernel, Recorder, Result, kernels};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod prefill;
 pub use prefill::{PF_MAX, PrefillFormat, PrefillPlan, pf_max, prefill_format, set_prefill_format};
@@ -190,8 +191,6 @@ pub struct Decoder<'g> {
     eps: f32,
     rope_base: f32,
     pub ctx: u32,
-    /// K/V cache format: Q8_0 cells instead of F16.
-    pub kv_q8: bool,
     /// Cells per K/V plane on the card: `ctx`, or the ring of a tiered cache ([`Decoder::kv_hot`]).
     kv_hot: u32,
     /// Tiered cache: the host block of every cache (as `caches`); empty otherwise.
@@ -265,6 +264,11 @@ pub struct Decoder<'g> {
     slots: Vec<Slot>,
     /// Released slot memory, reused by the next checkpoint.
     slot_free: Vec<Buffer>,
+    /// Checkpoint slots for this context ([`checkpoint_slots`]).
+    ckpt_slots: usize,
+    /// Optional host progress callback: (prompt tokens done, prompt tokens total). Called per
+    /// prefill step or chunk only; no GPU synchronization and no allocation.
+    progress: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>,
     /// Chunked prefill ([`Decoder::prefill`]): kernels and scratch, allocated on first use.
     pf: Option<Box<prefill::Prefill>>,
     /// (tokens, h_nextn buffer) of the last prefill chunk.
@@ -325,6 +329,18 @@ impl<'g> Decoder<'g> {
     /// The device's [`gpu::HostClock`] (all submissions, not only this decoder's).
     pub fn gpu_clock(&self) -> gpu::HostClock {
         self.gpu.clock()
+    }
+
+    /// Installs a host-only progress callback, called at prefill step/chunk boundaries.
+    pub fn set_progress(&mut self, f: Option<Arc<dyn Fn(usize, usize) + Send + Sync>>) {
+        self.progress = f;
+    }
+
+    /// Calls the progress callback, if installed.
+    pub fn report_progress(&self, done: usize, total: usize) {
+        if let Some(f) = &self.progress {
+            f(done, total);
+        }
     }
 
     pub fn destroy(mut self) {

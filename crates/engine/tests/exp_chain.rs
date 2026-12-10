@@ -7,8 +7,8 @@
 //! `cargo test -p engine --release --test exp_chain -- --ignored --nocapture`
 //!   EXP_RUN=32,64,128   pairs per expert (multiples of 16, ≤ 128), one case each
 //!   EXP_ONLY=gate|down  one of the two products (default both)
-//!   EXP_SPLIT=1         the two-product kernels (`gemm_exps_iq4_xs`, `gemm_expi_q4_k`) on split operands
-//!                       instead of the served single-f16 ones (`gemm_exp_iq4_xs`, `gemm_exp_q4_k`)
+//!   EXP_SPLIT=1         split operands: `gemm_expi_q4_k` for Q4_K; the IQ2/IQ3 kernels with
+//!                       correction 1 instead of the served single-f16 correction 0
 //!   EXP_AHEAD=0|1|2|4   single-f16 kernels: k-steps whose pair tiles are in flight (TODO F25; 0 = load at use)
 //!   EXP_WAHEAD=1        with EXP_AHEAD: the next weight block's words loaded before the products (TODO F25)
 //!   EXP_EXPERTS=n       upload only the first n experts (every item then reads expert `i % n`); 256
@@ -101,7 +101,7 @@ fn exp_chain() {
     let reps = env_u32("EXP_REPS", 20).max(1);
     let chain = env_u32("EXP_CHAIN", 1).max(1);
     let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
+        Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"),
     )
     .unwrap();
     let g = Gpu::new().unwrap();
@@ -160,17 +160,22 @@ fn exp_chain() {
         );
         let rb = t.ty.row_bytes(k as u64);
         let stride = rb * rows as u64;
-        let (kname, spv): (&'static str, &[u8]) = match (t.ty, split) {
-            (gguf::GgmlType::IQ4_XS, false) => ("gemm_exp_iq4_xs", kernels::GEMM_EXP_IQ4_XS),
-            (gguf::GgmlType::IQ4_XS, true) => ("gemm_exps_iq4_xs", kernels::GEMM_EXPS_IQ4_XS),
-            (gguf::GgmlType::Q4_K, false) => ("gemm_exp_q4_k", kernels::GEMM_EXP_Q4_K),
-            (gguf::GgmlType::Q4_K, true) => ("gemm_expi_q4_k", kernels::GEMM_EXPI_Q4_K),
-            (ty, _) => panic!("{name}: no expert GEMM for {ty:?}"),
+        let (kname, spv): (&'static str, &[u8]) = match t.ty {
+            gguf::GgmlType::IQ2_XS => ("gemm_exp_iq2_xs", kernels::GEMM_EXP_IQ2_XS),
+            gguf::GgmlType::IQ2_S => ("gemm_exp_iq2_s", kernels::GEMM_EXP_IQ2_S),
+            gguf::GgmlType::IQ3_XXS => ("gemm_exp_iq3_xxs", kernels::GEMM_EXP_IQ3_XXS),
+            gguf::GgmlType::IQ3_S => ("gemm_exp_iq3_s", kernels::GEMM_EXP_IQ3_S),
+            gguf::GgmlType::Q4_K if split => ("gemm_expi_q4_k", kernels::GEMM_EXPI_Q4_K),
+            gguf::GgmlType::Q4_K => ("gemm_exp_q4_k", kernels::GEMM_EXP_Q4_K),
+            ty => panic!("{name}: no expert GEMM for {ty:?}"),
         };
         let with_s = kname == "gemm_expi_q4_k";
-        // the single-f16 kernels take SPLIT as constant 0; the two-product ones have none
-        let kern = if split {
+        // the IQ2/IQ3 kernels take the correction as constant 0 (0 = single f16, 1 = split);
+        // the two-product Q4_K variant has no spec constants
+        let kern = if with_s {
             g.kernel(kname, spv, 32, &[])
+        } else if split {
+            g.kernel(kname, spv, 32, &[1, ahead, wahead])
         } else {
             g.kernel(kname, spv, 32, &[0, ahead, wahead])
         }

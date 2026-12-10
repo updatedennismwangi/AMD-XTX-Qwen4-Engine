@@ -7,4 +7,5 @@ layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer W16
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer W128 { uvec4 v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer W64 { uvec2 v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer W32V4 { uvec4 v[]; };
+uint b8(W16 w, uint o) { return (uint(w.v[o >> 1]) >> (8u * (o & 1u))) & 255u; }
 #endif

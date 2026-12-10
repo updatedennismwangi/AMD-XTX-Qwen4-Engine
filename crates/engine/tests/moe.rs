@@ -1,5 +1,5 @@
 //! MoE block on the GPU vs the CPU oracle (`reference`, Act::F32): all 40 trunk layers and the MTP
-//! block (40, Q5_K experts), every token of a short prompt, input `hc_mixed-N#1` from the oracle's trace.
+//! block (40, Q4_K experts), every token of a short prompt, input `hc_mixed-N#1` from the oracle's trace.
 //! `cargo test -p engine --release --test moe -- --ignored --nocapture`
 
 use engine::matvec::MatVec;
@@ -34,7 +34,7 @@ fn bytes(v: &[f32]) -> Vec<u8> {
 #[test]
 #[ignore = "needs the GPU"]
 fn moe_vs_reference() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let ids = tok.encode(
@@ -192,7 +192,7 @@ fn moe_vs_reference() {
 #[ignore = "needs the GPU"]
 fn moe_micro() {
     use engine::matvec::Batch;
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -268,7 +268,7 @@ fn moe_micro() {
         ..Batch::ONE
     };
     time(
-        "routed gate + up, 8 slots each (IQ4_XS, 8.9 MB)",
+        "routed gate + up, 8 slots each",
         &|r, l| {
             let w = &ws[l];
             mv.record_batch(
@@ -325,7 +325,7 @@ fn moe_micro() {
 #[ignore = "needs the GPU"]
 fn moe_cols() {
     const C: u64 = 4;
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();

@@ -140,7 +140,7 @@ fn rel(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 #[ignore = "a probe: a minute of CPU, prints only"]
 fn chunked_against_sequential() {
-    let Ok(w) = model::Weights::open(Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")) else {
+    let Ok(w) = model::Weights::open(Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")) else {
         return;
     };
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
@@ -160,7 +160,7 @@ fn chunked_against_sequential() {
         })
         .collect();
     tr.last_layer = Some(last);
-    let r = Reference::new(&w, Opts { act: Act::F32, kv_f16: true });
+    let r = Reference::new(&w, Opts { act: Act::F32, kv_f16: true , kv_q4: false});
     r.forward(&mut State::new(&w), &toks, Logits::Last, &mut tr);
     let (hk, hv) = (w.cfg.ssm_groups, w.cfg.ssm_dt_rank);
     println!("{} tokens; relative L2 error against the sequential rule in f64, worst of the value heads looked at (outputs / final state)", toks.len());
@@ -218,7 +218,7 @@ fn chunked_against_sequential() {
 #[test]
 #[ignore = "a probe, prints only"]
 fn decay_per_chunk() {
-    let Ok(w) = model::Weights::open(Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")) else {
+    let Ok(w) = model::Weights::open(Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")) else {
         return;
     };
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
@@ -232,7 +232,7 @@ fn decay_per_chunk() {
     let mut tr = Trace::all();
     tr.only = (0..=last).map(|il| format!("gate-{il}")).collect();
     tr.last_layer = Some(last);
-    let r = Reference::new(&w, Opts { act: Act::F32, kv_f16: true });
+    let r = Reference::new(&w, Opts { act: Act::F32, kv_f16: true , kv_q4: false});
     r.forward(&mut State::new(&w), &toks, Logits::Last, &mut tr);
     let hv = w.cfg.ssm_dt_rank;
     println!("{} tokens; Σ log decay over windows of 64 tokens (0 = no decay): per layer the strongest window, the median, and exp of the strongest", toks.len());

@@ -17,3 +17,6 @@ bench/results/*/*.rgp
 .claude/worktrees/
 .claude/*.patch
 tools/tensor-dump/vision-dump
+
+# management console
+ui/node_modules/

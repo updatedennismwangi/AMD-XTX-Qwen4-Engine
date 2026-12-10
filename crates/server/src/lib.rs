@@ -6,6 +6,7 @@
 //! * [`tower`]: the vision tower beside the model — image embeddings for the engine thread.
 //! * [`text`]: token bytes → reasoning / content deltas, stop strings.
 
+pub mod admin;
 pub mod api;
 pub mod engine_worker;
 pub mod text;

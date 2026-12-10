@@ -2286,6 +2286,12 @@ Q8 also closes lossless compression (zstd −19 saves 3.3–5.9 % of a Q8_0 plan
   **T4 closed on this:** decode, prefill and memory at 128K and 250K through the endpoint, the
   needles to 250K, the kernels at 200K and 248K. Not done and not planned here: 500K (the route
   serves 262144), a llama.cpp CPU reference at depth.
+  **Beyond 256K after all, 2026-12-10:** the Ora default profile (524288, Q4_0 K/V on the card, f16
+  prefill) answered a needle at 480,355 prompt tokens — 92 % of the context, doubled long250k
+  haystack, needle at 90 % depth (line 41,357 of 45,953) — with the passphrase alone, 63 tokens
+  generated, fresh prefill 4,123 tok/s on 365,667 new tokens. The 50 % partner of that pair was
+  aborted on request before it ran. `bench/results/NEEDLE-20261210.md`. Still not done: the B7
+  decode/prefill protocol at 500K, a llama.cpp CPU reference at depth.
 - [x] T5 `host` Sessions longer than `hot`: park by handing over the host buffer, unpark by a ring
   refill; `PARK_BUDGET` for such sequences; Qwen Code's memory side query (leaves the live sequence every
   turn, B3) must cost a ring refill only.
@@ -2982,7 +2988,7 @@ re-propose the rows marked built, dropped or not pursued without a new measureme
 | B4 bounded fused segments | mixers fused (K5, kept); GDN norm + `ssm_out` (K2 b), gate + up + SwiGLU and one-pass route (old 6.6, K3) slower | built / dropped |
 | B4 persistent kernel | section P: ≤ 0.1–0.27 ms per window, and only with the grid-wide spin barrier the rules forbid | not pursued; stays in X |
 | Protocol: needles, tool parsing, greedy identity, MTP boundaries | G1, G2, `spec_equals_plain`, `prefill_mtp` | done |
-| Protocol: tail marker, several needles in one prompt, multilingual / rare identifiers | not on record; G1 / T4's deep needles ran on 2026-12-08, before single f16 was the served prefill format | → N5 |
+| Protocol: tail marker, several needles in one prompt, multilingual / rare identifiers | still not on record; the 2026-12-10 re-run is on the f16 profile to 480K, but single needle and one phrasing (`bench/results/NEEDLE-20261210.md`) | → N5 |
 | Sources: Strata-rdna3, RDNA Boosts work log, Basalt-Ada, Basalt 0.7.2 source | `research/04` B7 has Basalt's older release from its pages only | → N1 |
 
 Card work of N2, N3 (step 1), N4 and N5: one script and one ask.
@@ -3116,6 +3122,12 @@ costs ≈ 1.1e-2 mean KL against the float oracle; F16 does not fit at 131072).
   No ring timeout, no reset, the replies were right. In no earlier `kernel.log` under
   `bench/results/`. Not looked into: what the engine submits at that point (my guess, unchecked: the
   step where the prompt passes 65,536 cells).
+  **Needle re-run on the served default, 2026-12-10** (`bench/results/NEEDLE-20261210.md`; 524288,
+  Q4_0 K/V on the card, MTP depth 3, f16 prefill): 12 of 12 again at 32K / 64K / 128K / 250K with
+  the needle at 90 / 50 / 10 %, and one pass at a 480,355-token prompt with the needle at 90 % depth
+  (92 % of the context; the pair's 50 % request was aborted before it ran). Fresh prefill
+  4,123–4,534 tok/s, decode 228–292 tok/s, every answer the passphrase alone. Open from N5: the tail
+  marker, several needles in one prompt, multilingual / rare identifiers.
 - [x] G2 `card` A real coding session through Qwen Code (`qwen`); fix what breaks; measure what its side
   queries cost (each one that leaves the live sequence is a park / unpark or a prefill). (old 9.5)
   **One session 2026-12-08 (desktop, level `high`, 449 s, 0 kernel amdgpu lines;

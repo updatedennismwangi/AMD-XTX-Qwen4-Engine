@@ -7,10 +7,8 @@
 //!    on the prompt's next tokens (all accepted; the first window after a switch is not counted). Per
 //!    config and column count: median over all windows, and the median over the rounds of (round median
 //!    − base's round median) — the drift of the desktop and of the context depth is common to a round.
-//!    Configs: base = the process's shapes; `lanes` = the Q8_0 skeleton with K 2048 at 8 lanes (8192
-//!    rows) and 16 lanes (512 rows) — other result bits, here only for its time; `w64` = `mvd_q5_k` and
-//!    `mvd_q8_0` at wave64; `q8` = `mvd_q8_0` at 8 rows / 128 threads / wave64; `all` = lanes + w64 with
-//!    q8's shape; `shared` = the shared expert read (`MVR_DEDUP=1`). That is `AB_SET=k6`; the default
+//!    Configs: base = the process's shapes; `w64` = `mvd_q5_k` at wave64; `shared` = the shared expert
+//!    read (`MVR_DEDUP=1`). That is `AB_SET=k6`; the default
 //!    set is TODO K5's: base = the process's shapes; `hc_xp` = the first forms of the fused mixer kernels
 //!    (`HC_XP=1`); `rpg4` / `rpg5` = the new part A at 4 / 5 rows per workgroup (7 and 8 spill at 4 columns); `narrowA` / `narrowB` =
 //!    `MV_NARROW` from 4 columns on with the lists in `AB_NARROW_A` / `AB_NARROW_B` (defaults below). All
@@ -26,10 +24,9 @@
 
 use engine::decode::Decoder;
 use engine::hc::HcShape;
-use engine::matvec::{Rule, Shapes, parse_rules};
+use engine::matvec::{Shapes, parse_rules};
 use engine::sample::SampleParams;
 use engine::weights::load;
-use gguf::GgmlType;
 use gpu::Gpu;
 use std::path::Path;
 
@@ -55,7 +52,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 #[test]
 #[ignore = "needs the GPU"]
 fn window_ab() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
@@ -98,48 +95,13 @@ fn window_ab() {
     }
     dec.set_span(true).unwrap();
     let base = dec.mv_shapes();
-    let mut rules = [None; 8];
-    rules[0] = Some(Rule {
-        ty: GgmlType::Q8_0,
-        k: 2048,
-        rows: 8192,
-        lpr: 8,
-        wg: 256,
-    });
-    rules[1] = Some(Rule {
-        ty: GgmlType::Q8_0,
-        k: 2048,
-        rows: 512,
-        lpr: 16,
-        wg: 64,
-    });
-    let w64 = [Some(64), Some(64)];
+    let w64 = Some(64);
     let hc = dec.hc_shape();
     let k6: Vec<(&str, Shapes, HcShape)> = vec![
         ("base", base, hc),
-        ("lanes", Shapes { rules, ..base }, hc),
         (
             "w64",
             Shapes {
-                mvd_wave: w64,
-                ..base
-            },
-            hc,
-        ),
-        (
-            "q8",
-            Shapes {
-                mvd8: (8, 128),
-                mvd_wave: [None, Some(64)],
-                ..base
-            },
-            hc,
-        ),
-        (
-            "all",
-            Shapes {
-                rules,
-                mvd8: (8, 128),
                 mvd_wave: w64,
                 ..base
             },

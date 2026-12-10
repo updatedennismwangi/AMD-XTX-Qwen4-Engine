@@ -29,7 +29,7 @@ const SLACK: f64 = 1e-5;
 fn weights() -> model::Weights {
     let mp = std::env::var("AMD_ENGINE_MODEL").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "{}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf",
             env!("HOME")
         )
     });
@@ -88,7 +88,7 @@ fn head(a: &[String]) {
         &w,
         Opts {
             act: Act::F32,
-            kv_f16: false,
+            kv_f16: false, kv_q4: false,
         },
     );
     let (mut hs, mut ref_logits) = (Vec::<f32>::new(), Vec::<f32>::new());
@@ -389,7 +389,7 @@ fn qsa(a: &[String]) {
         &w,
         Opts {
             act: Act::LlamaCpu,
-            kv_f16: true,
+            kv_f16: true, kv_q4: false,
         },
     );
     let mut st = State::new(&w);
@@ -623,7 +623,7 @@ fn trace(a: &[String]) {
         &w,
         Opts {
             act: Act::LlamaCpu,
-            kv_f16: true,
+            kv_f16: true, kv_q4: false,
         },
     );
     let mut st = State::new(&w);

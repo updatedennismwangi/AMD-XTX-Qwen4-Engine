@@ -13,7 +13,7 @@ fn main() {
         } else {
             Act::F32
         },
-        kv_f16: a.iter().any(|x| x == "--kv-f16"),
+        kv_f16: a.iter().any(|x| x == "--kv-f16"), kv_q4: false,
     };
     let steps: Vec<(u32, f32, u32, f32)> = std::fs::read_to_string(dir.join("gen.txt"))
         .unwrap()
@@ -36,7 +36,7 @@ fn main() {
         .min(steps.len());
     let mp = std::env::var("AMD_ENGINE_MODEL").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "{}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf",
             env!("HOME")
         )
     });

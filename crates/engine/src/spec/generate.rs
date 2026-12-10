@@ -38,6 +38,10 @@ pub fn generate_in(
     });
     let plan = images::Plan::new(prompt, cfg.images);
     let start = resume(dec, sess, &mut st, plan.ident(prompt), spec, cfg.park)?;
+    // Checkpoint memory follows the actual sequence, not the configured maximum: a 200K chat does
+    // not pay for the 524K server's 48 checkpoint slots.
+    let seq_len = (np + cfg.n).min(dec.ctx as usize) as u32;
+    dec.set_ckpt_slots(seq_len);
     plan.place(dec, start, np, cfg.prefill);
     // whatever is in the context is likely to be produced again: make it draftable
     for &t in prompt {
@@ -67,6 +71,7 @@ pub fn generate_in(
             .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
     };
     while pos < np - 1 {
+        dec.report_progress(pos, np);
         if gone() {
             // Each completed iteration leaves the decoder at pos. Keep the next
             // token too, as parking a speculative window can need it for catch-up.
@@ -138,6 +143,7 @@ pub fn generate_in(
     let mut region = cfg.suffix.map_or(suffix::Region::Answer, |p| {
         p.track(suffix::Region::Answer, prompt)
     });
+    dec.report_progress(np - 1, np);
     st.prompt_s = t0.elapsed().as_secs_f64();
 
     // seq = every token with a known id; seq[pos0] = id_last is the next one the trunk decodes

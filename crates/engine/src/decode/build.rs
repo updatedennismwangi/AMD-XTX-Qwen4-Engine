@@ -12,27 +12,10 @@ impl<'g> Decoder<'g> {
         rope_base: f32,
         timed: bool,
     ) -> Result<Decoder<'g>> {
-        // Tests: KV_Q8=1 runs any test of the F16 configuration on the Q8_0 cache.
-        let q8 = std::env::var("KV_Q8").is_ok_and(|v| v == "1");
-        Self::with_kv(gpu, w, ctx, eps, rope_base, timed, q8)
+        Self::with_tier(gpu, w, ctx, eps, rope_base, timed, crate::attn::kv_hot(ctx))
     }
 
-    /// [`Decoder::new`] with the K/V cache format: `kv_q8` = Q8_0 cells (544 B per cell and layer
-    /// instead of 1,024; a number-format change against the F16 parity configuration, TODO A8).
-    pub fn with_kv(
-        gpu: &'g Gpu,
-        w: &DeviceWeights,
-        ctx: u32,
-        eps: f32,
-        rope_base: f32,
-        timed: bool,
-        kv_q8: bool,
-    ) -> Result<Decoder<'g>> {
-        let hot = crate::attn::kv_hot(ctx, kv_q8);
-        Self::with_tier(gpu, w, ctx, eps, rope_base, timed, kv_q8, hot)
-    }
-
-    /// [`Decoder::with_kv`] with the cells per K/V plane on the card: `hot` = `ctx` keeps every cell
+    /// [`Decoder::new`] with the cells per K/V plane on the card: `hot` = `ctx` keeps every cell
     /// there; less makes the planes rings of `hot` cells with the whole history in host memory (TODO T2;
     /// [`crate::attn::kv_hot`] is the default).
     #[allow(clippy::too_many_arguments)]
@@ -43,10 +26,9 @@ impl<'g> Decoder<'g> {
         eps: f32,
         rope_base: f32,
         timed: bool,
-        kv_q8: bool,
         hot: u32,
     ) -> Result<Decoder<'g>> {
-        Self::with_vision(gpu, w, ctx, eps, rope_base, timed, kv_q8, hot, false)
+        Self::with_vision(gpu, w, ctx, eps, rope_base, timed, hot, false)
     }
 
     /// [`Decoder::with_tier`] for sequences with images (TODO V6): with `vision`, attention rotates by
@@ -62,7 +44,6 @@ impl<'g> Decoder<'g> {
         eps: f32,
         rope_base: f32,
         timed: bool,
-        kv_q8: bool,
         hot: u32,
         vision: bool,
     ) -> Result<Decoder<'g>> {
@@ -89,7 +70,7 @@ impl<'g> Decoder<'g> {
             attn.set_hot(gpu, hot, kv_slots)?;
             gpu.check_budget(
                 Heap::Host,
-                11 * AttnCache::host_bytes(ctx, kv_q8),
+                11 * AttnCache::host_bytes(ctx),
                 HOST_KEEP,
             )?;
         }
@@ -214,11 +195,10 @@ impl<'g> Decoder<'g> {
         let mut slotbufs = Vec::new();
         // one cache: its block on the card and, tiered, its host block
         let mut cache = |caches: &mut Vec<Buffer>| -> Result<AttnCache> {
-            let b = gpu.buffer(Heap::Device, AttnCache::bytes_hot(ctx, kv_q8, hot))?;
+            let b = gpu.buffer(Heap::Device, AttnCache::bytes_hot(ctx, hot))?;
             let mut c = AttnCache {
                 ctx,
                 base: b.addr,
-                q8: kv_q8,
                 hot,
                 host: 0,
                 slots: kv_slots,
@@ -226,12 +206,12 @@ impl<'g> Decoder<'g> {
             };
             caches.push(b);
             if hot < ctx {
-                let h = gpu.buffer(Heap::Host, AttnCache::host_bytes(ctx, kv_q8))?;
+                let h = gpu.buffer(Heap::Host, AttnCache::host_bytes(ctx))?;
                 c.host = h.addr;
                 hosts.push(h);
             }
             if kv_slots != 0 {
-                let sb = gpu.buffer(Heap::Device, AttnCache::slot_bytes(ctx, kv_q8, kv_slots))?;
+                let sb = gpu.buffer(Heap::Device, AttnCache::slot_bytes(ctx, kv_slots))?;
                 c.slot = sb.addr;
                 slotbufs.push(sb);
             }
@@ -321,7 +301,6 @@ impl<'g> Decoder<'g> {
             eps,
             rope_base,
             ctx,
-            kv_q8,
             kv_hot: hot,
             hosts,
             host_spare: Vec::new(),
@@ -364,6 +343,8 @@ impl<'g> Decoder<'g> {
             short: None,
             slots: Vec::new(),
             slot_free: Vec::new(),
+            ckpt_slots: checkpoint_slots(ctx),
+            progress: None,
             pf: None,
             pf_last: (0, 0),
         };

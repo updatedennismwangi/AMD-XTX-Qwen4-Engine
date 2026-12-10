@@ -129,7 +129,7 @@ fn top_k(sc: &[f32], k: usize) -> Vec<u32> {
 #[test]
 #[ignore = "needs the GPU"]
 fn attn_vs_reference() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
@@ -167,7 +167,7 @@ fn attn_vs_reference() {
     let r = Reference::new(
         &w,
         Opts {
-            kv_f16: true,
+            kv_f16: true, kv_q4: false,
             ..Opts::default()
         },
     );
@@ -212,11 +212,7 @@ fn attn_vs_reference() {
         part: a[9],
         o: a[10],
     };
-    let cache = AttnCache::plain(
-        CTX,
-        ar.alloc(AttnCache::bytes(CTX, false)).unwrap().addr,
-        false,
-    );
+    let cache = AttnCache::plain(CTX, ar.alloc(AttnCache::bytes(CTX)).unwrap().addr);
     let step = ar.alloc(256).unwrap().addr;
     let x = ar.alloc(2048 * 4).unwrap().addr;
     let out = ar.alloc(2048 * 4).unwrap().addr;
@@ -276,7 +272,7 @@ fn attn_vs_reference() {
             0,
             1,
         );
-        g.once(|r| r.fill(&ar.buffer, off(cache.base), AttnCache::bytes(CTX, false), 0))
+        g.once(|r| r.fill(&ar.buffer, off(cache.base), AttnCache::bytes(CTX), 0))
             .unwrap();
         let mut rec = g.record(false).unwrap();
         ak.record(&mut rec, &mv, &aw, &s, &cache, eps, rope_base, step, x, out);

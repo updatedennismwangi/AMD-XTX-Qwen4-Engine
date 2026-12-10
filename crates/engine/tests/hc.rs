@@ -34,7 +34,7 @@ fn bytes(v: &[f32]) -> Vec<u8> {
 #[test]
 #[ignore = "needs the GPU"]
 fn hc_vs_reference() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let ids = tok.encode("The hyper-connection mixer reads four streams.", true);
@@ -206,7 +206,7 @@ fn hc_vs_reference() {
 #[ignore = "needs the GPU"]
 fn hc_fused_vs_reference() {
     use engine::hc::{Combine, HcFused, HcFusedScratch};
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let ids = tok.encode("The hyper-connection mixer reads four streams.", true);
@@ -412,7 +412,7 @@ fn hc_fused_vs_reference() {
 #[ignore = "needs the GPU"]
 fn hc_micro() {
     use engine::hc::{Combine, HcFused, HcFusedScratch, Prefetch};
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -554,7 +554,7 @@ fn st_destroy(g: &Gpu, hf: engine::hc::HcFused, mv: MatVec, pf: engine::hc::Pref
 fn hc_fused_cols() {
     use engine::hc::{Combine, HcFused, HcFusedScratch};
     const C: u64 = 4;
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -706,10 +706,10 @@ fn hc_fused_cols() {
     dw.free(&g);
 }
 
-/// TODO K5: the fused mixer kernels with every load issued before the first wait (`hc_down_q8_0`,
-/// `hc_up_q6_k`) against their first forms (`HcShape::xp`, `kernels/xp_hc_*.comp`): `fin`, residual,
-/// mixed and inject bit for bit for every mixer with Q8_0 down weights (80 block mixers, `output_hc`), 1–4
-/// columns, with and without the folded combine, at 4 … 8 rows per workgroup. Then timing, every form in
+/// TODO K5: the fused mixer kernels with every load issued before the first wait (`hc_down_q8_0`) against
+/// the first form (`HcShape::xp`, `kernels/xp_hc_down_q8_0.comp`): `fin`, residual, mixed and inject bit
+/// for bit for every trunk mixer (Q8_0 down), 1–4 columns, with and without the folded combine, at 4 … 8
+/// rows per workgroup. The MTP (Q4_K) and output (BF16) mixers have no second form. Then timing, every form in
 /// turn per pass (3 passes): cold chains over the 80 block mixers (µs per mixer, minimum of 25), and hot
 /// chains of 100 (one mixer: part A alone, part B alone, the pair — TODO 5.5 found the pair 7.5 µs dearer
 /// than its parts).
@@ -719,7 +719,7 @@ fn hc_fused_cols() {
 fn hc_xp_same_bits() {
     use engine::hc::{Combine, HcFused, HcFusedScratch, HcShape};
     const C: u64 = 4;
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -769,15 +769,25 @@ fn hc_xp_same_bits() {
             ..HcShape::DEFAULT
         })
         .to_vec();
-    // the MTP block's mixers (blk.40, Q5_K) run the same kernels under both forms
+    // The trunk mixers are Q8_0; the MTP (blk.40) is Q4_K and the output mixer BF16. Each runs the
+    // kernels of its type (the xp flag only changes the Q8_0 part A, so the others are their own control).
     let mut names: Vec<String> = (0..40)
         .flat_map(|il| ["hc_attn", "hc_ffn"].map(|k| format!("blk.{il}.{k}")))
         .collect();
+    names.push("blk.40.hc_attn".into());
+    names.push("blk.40.hc_ffn".into());
     names.push("output_hc".into());
     let mut cases = 0;
     for name in &names {
         let mw = MixerW::from_weights(&dw, name);
-        assert_eq!(mw.down_ty, gguf::GgmlType::Q8_0, "{name}");
+        let want = if name.starts_with("blk.40.") {
+            gguf::GgmlType::Q4_K
+        } else if name == "output_hc" {
+            gguf::GgmlType::BF16
+        } else {
+            gguf::GgmlType::Q8_0
+        };
+        assert_eq!(mw.down_ty, want, "{name}");
         for with_comb in [false, true] {
             let comb = with_comb.then_some(Combine { out, inj: inj_prev });
             for cols in 1..=C as u32 {

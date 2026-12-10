@@ -96,7 +96,7 @@ fn spec_equals_plain() {
     // serving policy; "" = MTP drafts only
     let suffix_modes = std::env::var("SPEC_SUFFIX").unwrap_or("3,auto".into());
     let home = env!("HOME");
-    let mp = Path::new(home).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(home).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();
@@ -457,7 +457,7 @@ fn next_turn(
 #[ignore = "needs the GPU"]
 fn two_turns() {
     let home = env!("HOME");
-    let mp = Path::new(home).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(home).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();
@@ -613,7 +613,7 @@ fn two_turns() {
 #[ignore = "needs the GPU"]
 fn slots() {
     let home = env!("HOME");
-    let mp = Path::new(home).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(home).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();

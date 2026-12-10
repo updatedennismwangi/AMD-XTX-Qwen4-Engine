@@ -1,6 +1,6 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
-// Expert GEMM of the prefill (inc/gemm_exp.glsl), weights q5_k.
+// Expert GEMM of the prefill (inc/gemm_exp.glsl), weights iq2_s.
 #include "common.glsl"
 #include "gemm_exp.glsl"
-#include "w16_q5_k.glsl"
+#include "w16_iq2_s.glsl"

@@ -1,5 +1,5 @@
 //! todo/2026-12-09-prefill.md F13: gate + up + SwiGLU of the prefill's routed experts in one kernel
-//! (`gemm_expgu_iq4_xs.comp`) against the three dispatches of today (`gemm_exp_iq4_xs` for gate and for
+//! (`gemm_expgu_iq*.comp`) against the three dispatches of today (`gemm_exp_iq*` for gate and for
 //! up, `swiglu_pack16`), single f16, one layer's real expert tensors and a synthetic chunk in which every
 //! expert has a run of `EXP_RUN` pairs (as `--test exp_chain`): the f16 tiles of h compared, then both
 //! timed as one submission each. (h: one f16 step off where the two roundings of
@@ -81,21 +81,38 @@ fn gu_vs_three() {
         .collect();
     assert!(runs.iter().all(|r| r % 16 == 0 && (16..=128).contains(r)), "EXP_RUN {runs:?}");
     let (layer, reps) = (env_u32("EXP_LAYER", 20), env_u32("EXP_REPS", 20).max(1));
-    let m = Model::open(Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")).unwrap();
+    let m = Model::open(Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")).unwrap();
     let g = Gpu::new().unwrap();
     let gm = Gemm::new(&g, false).unwrap();
     let mut st = Staging::new(&g, 64 << 20).unwrap();
+    // the gate and up of a fusable layer share one IQ type (layer 20 is IQ3_S)
+    let ty = m
+        .tensor(&format!("blk.{layer}.ffn_gate_exps.weight"))
+        .unwrap()
+        .ty;
+    assert_eq!(
+        ty,
+        m.tensor(&format!("blk.{layer}.ffn_up_exps.weight")).unwrap().ty,
+        "layer {layer}: gate and up types differ"
+    );
+    let (exp_name, exp_spv, gu_name, gu_spv): (&str, &[u8], &str, &[u8]) = match ty {
+        gguf::GgmlType::IQ2_XS => ("gemm_exp_iq2_xs", kernels::GEMM_EXP_IQ2_XS, "gemm_expgu_iq2_xs", kernels::GEMM_EXPGU_IQ2_XS),
+        gguf::GgmlType::IQ2_S => ("gemm_exp_iq2_s", kernels::GEMM_EXP_IQ2_S, "gemm_expgu_iq2_s", kernels::GEMM_EXPGU_IQ2_S),
+        gguf::GgmlType::IQ3_XXS => ("gemm_exp_iq3_xxs", kernels::GEMM_EXP_IQ3_XXS, "gemm_expgu_iq3_xxs", kernels::GEMM_EXPGU_IQ3_XXS),
+        gguf::GgmlType::IQ3_S => ("gemm_exp_iq3_s", kernels::GEMM_EXP_IQ3_S, "gemm_expgu_iq3_s", kernels::GEMM_EXPGU_IQ3_S),
+        other => panic!("layer {layer}: {other}: no fused gate+up kernel"),
+    };
     // the served kernels: single f16, pair tiles one k-step ahead
-    let exp = g.kernel("gemm_exp_iq4_xs", kernels::GEMM_EXP_IQ4_XS, 32, &[0, 1, 0]).unwrap();
+    let exp = g.kernel(exp_name, exp_spv, 32, &[0, 1, 0]).unwrap();
     let pack = g.kernel("swiglu_pack16", kernels::SWIGLU_PACK16, 32, &[]).unwrap();
-    let fused = g.kernel("gemm_expgu_iq4_xs", kernels::GEMM_EXPGU_IQ4_XS, 32, &[]).unwrap();
+    let fused = g.kernel(gu_name, gu_spv, 32, &[]).unwrap();
     let mut wbufs = Vec::new();
     let mut geom = (0u64, 0u64);
     for role in ["gate", "up"] {
         let name = format!("blk.{layer}.ffn_{role}_exps.weight");
         let t = m.tensor(&name).unwrap_or_else(|| panic!("no tensor {name}"));
         assert_eq!((t.dims[0] as u32, t.dims[1] as u32, t.dims[2] as u32), (K, FF, EXPERTS));
-        assert_eq!(t.ty, gguf::GgmlType::IQ4_XS, "{name}");
+        assert_eq!(t.ty, ty, "{name}");
         let rb = t.ty.row_bytes(K as u64);
         geom = (rb, rb * FF as u64);
         let b = g.buffer(Heap::Device, (geom.1 * EXPERTS as u64).next_multiple_of(256)).unwrap();

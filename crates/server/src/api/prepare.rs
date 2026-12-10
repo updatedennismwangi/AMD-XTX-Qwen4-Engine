@@ -358,9 +358,13 @@ pub(super) fn chat_params(app: &App, req: &Value, p: &Prepared) -> Result<ChatPa
             _ => d.last_n,
         },
     };
-    let seed = num(req, "seed")?
-        .filter(|s| *s >= 0.0)
-        .map(|s| s as u64 as u32);
+    // Reproducible by default: a request without `seed` uses 0. A negative seed asks for a
+    // different random stream per request (llama.cpp's convention); a non-negative one is used as is.
+    let seed = match num(req, "seed")? {
+        Some(s) if s >= 0.0 => Some(s as u64 as u32),
+        Some(_) => None,
+        None => Some(0),
+    };
     let stops = match req.get("stop") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(s)) => vec![s.clone()],

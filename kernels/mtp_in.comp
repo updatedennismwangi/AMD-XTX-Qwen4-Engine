@@ -8,7 +8,7 @@
 layout(local_size_x = 256) in;
 layout(push_constant, scalar) uniform P {
     U32Buf tok;    // u32[1]
-    U8Buf emb;     // token_embd, 1408 B per row
+    U16Buf emb;    // token_embd, BF16, 4096 B per row
     F32Buf enorm;  // f32[2048]
     F32Buf hnorm;  // f32[8192]
     F32Buf h;      // f32[8192] hidden row of the previous position (zeros at position 0)
@@ -19,12 +19,12 @@ layout(push_constant, scalar) uniform P {
 #include "mtp_input.glsl"
 void main() {
     uint s = gl_WorkGroupID.x, t = gl_LocalInvocationIndex;
-    uint64_t row = uint64_t(p.emb) + uint64_t(p.tok.v[0]) * 1408ul;
+    uint64_t row = uint64_t(p.emb) + uint64_t(p.tok.v[0]) * 4096ul;
     float e[8], hv[8];
     float se = 0.0, sh = 0.0;
     [[unroll]] for (uint j = 0u; j < 8u; j++) {
         uint i = t + 256u * j;
-        e[j] = q5k(row, i);
+        e[j] = bf16_row(row, i);
         hv[j] = p.h.v[2048u * s + i];
         se += e[j] * e[j];
         sh += hv[j] * hv[j];

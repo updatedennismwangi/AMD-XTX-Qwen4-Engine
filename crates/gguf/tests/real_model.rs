@@ -4,7 +4,7 @@ use gguf::{GgmlType, Model, Value};
 use std::path::{Path, PathBuf};
 
 fn model_path() -> Option<PathBuf> {
-    let p = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let p = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     p.exists().then_some(p)
 }
 
@@ -36,7 +36,7 @@ fn header_matches_dump() {
     let m = Model::open(&p).unwrap();
     assert_eq!(m.files.len(), 2);
     assert_eq!(m.files[0].tensors.len(), 911);
-    assert_eq!(m.files[0].kv.len(), 70);
+    assert_eq!(m.files[0].kv.len(), 68);
     assert_eq!(m.files[1].tensors.len(), 1);
     assert_eq!(m.files[1].kv.len(), 3);
     assert_eq!(m.tensors().len(), 912);
@@ -121,12 +121,12 @@ fn tensors_match_dump() {
         assert_eq!(t.ty, ty, "{name}");
     };
     check("output.weight", &[2048, 248320], GgmlType::Q6_K);
-    check("token_embd.weight", &[2048, 248320], GgmlType::Q5_K);
+    check("token_embd.weight", &[2048, 248320], GgmlType::BF16);
     check("blk.40.nextn.hnorm.weight", &[8192], GgmlType::F32);
     check(
         "blk.40.nextn.hc_head_up.weight",
         &[256, 8192],
-        GgmlType::Q5_K,
+        GgmlType::Q4_K,
     );
     check(
         "per_layer_token_embd.weight",

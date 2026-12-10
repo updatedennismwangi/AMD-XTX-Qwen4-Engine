@@ -64,11 +64,11 @@ unsafe impl Args for PromoteArgs {}
 
 impl AttnCache {
     /// Bytes of the slot block of a cache with `slots` slots (0 for none).
-    pub fn slot_bytes(ctx: u32, q8: bool, slots: u32) -> u64 {
+    pub fn slot_bytes(ctx: u32, slots: u32) -> u64 {
         if slots == 0 {
             return 0;
         }
-        let planes = 2 * slots as u64 * 4 * Self::cell_bytes(q8);
+        let planes = 2 * slots as u64 * 4 * Self::cell_bytes();
         (16 + ctx as u64 + slots as u64 * 4).next_multiple_of(256) + planes
     }
     pub fn s_hand(&self) -> u64 {
@@ -88,7 +88,7 @@ impl AttnCache {
         self.slot + self.s_head_bytes()
     }
     pub fn s_v(&self) -> u64 {
-        self.s_k() + self.slots as u64 * 4 * Self::cell_bytes(self.q8)
+        self.s_k() + self.slots as u64 * 4 * Self::cell_bytes()
     }
     /// (map, K slots, V slots) for `attn_sparse`: zeros without a slot cache.
     pub(crate) fn slot_args(&self) -> (u64, u64, u64) {
@@ -113,7 +113,7 @@ impl AttnKernels {
         cols: u32,
     ) {
         assert!(cache.slots >= SLOTS_MIN && cols <= 4);
-        let k = &self.ring.as_ref().expect("ring forms")[2][cache.q8 as usize];
+        let k = &self.ring.as_ref().expect("ring forms")[2];
         r.dispatch(
             k,
             [TOP_BLOCKS / 2, cols, 1],

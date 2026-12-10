@@ -141,20 +141,67 @@ pub struct LoadReport {
     pub arenas: usize,
     /// Wall time of allocation + upload (until the last copy landed).
     pub upload_s: f64,
+    /// Seconds spent reading the host-only tensors into the page cache before the upload; 0 when
+    /// [`load`] left that to its background thread.
+    pub host_read_s: f64,
+    /// Bytes of host-only tensors read by [`load_sync`].
+    pub host_bytes: u64,
 }
 
 /// Allocates the arenas of [`plan`] and uploads every tensor. Fails before allocating anything if
 /// either heap's budget lacks `reserve` bytes of headroom on top of the weights.
 pub fn load(gpu: &Gpu, model: &Model, reserve: u64) -> Result<(DeviceWeights, LoadReport)> {
-    // The n-gram table is read by row on the host for every token; from a cold page cache that is one
-    // disk read per row (0.4–0.7 ms per token measured 2026-12-06 with 1.7 of 10.7 GiB cached, against
-    // 0.02 ms warm). Read the whole table into the page cache in the background.
-    for t in model.tensors() {
-        if HOST_ONLY.contains(&t.name.as_str()) {
-            model.prefetch(t);
+    load_inner(gpu, model, reserve, false)
+}
+
+/// [`load`] for the server: reads every host-only tensor into the page cache **on this thread** and
+/// only then uploads the weights. The caller pins the table before serving (`Model::lock`). From a
+/// cold cache this adds one sequential pass over the table to the load time, but a request never
+/// faults a PLE row in from disk.
+pub fn load_sync(gpu: &Gpu, model: &Model, reserve: u64) -> Result<(DeviceWeights, LoadReport)> {
+    load_inner(gpu, model, reserve, true)
+}
+
+fn load_inner(
+    gpu: &Gpu,
+    model: &Model,
+    reserve: u64,
+    sync_host: bool,
+) -> Result<(DeviceWeights, LoadReport)> {
+    let mut host_read_s = 0.0;
+    let mut host_bytes = 0;
+    if sync_host {
+        let t0 = Instant::now();
+        for t in model.tensors() {
+            if HOST_ONLY.contains(&t.name.as_str()) {
+                host_bytes += t.n_bytes();
+                model
+                    .prefetch_sync(t)
+                    .map_err(|e| gpu::Error::Io(format!("{}: {e}", t.name)))?;
+            }
+        }
+        host_read_s = t0.elapsed().as_secs_f64();
+        if host_bytes > 0 {
+            let gib = host_bytes as f64 / (1u64 << 30) as f64;
+            eprintln!(
+                "engine: n-gram table read {gib:.2} GiB into RAM in {host_read_s:.2} s ({:.2} GiB/s)",
+                gib / host_read_s.max(1e-9)
+            );
+        }
+    } else {
+        // The n-gram table is read by row on the host for every token; from a cold page cache that is
+        // one disk read per row (0.4–0.7 ms per token measured 2026-12-06 with 1.7 of 10.7 GiB cached,
+        // against 0.02 ms warm). Read the whole table into the page cache in the background.
+        for t in model.tensors() {
+            if HOST_ONLY.contains(&t.name.as_str()) {
+                model.prefetch(t);
+            }
         }
     }
-    load_planned(gpu, model, reserve)
+    let (dw, mut report) = load_planned(gpu, model, reserve)?;
+    report.host_read_s = host_read_s;
+    report.host_bytes = host_bytes;
+    Ok((dw, report))
 }
 
 /// Fills `out` with a tensor's bytes from `at` by file reads on [`gguf::READ_LANES`] parallel streams
@@ -228,6 +275,8 @@ fn load_planned(gpu: &Gpu, model: &Model, reserve: u64) -> Result<(DeviceWeights
         tensors: tensors.len(),
         arenas: arenas.len(),
         upload_s: t0.elapsed().as_secs_f64(),
+        host_read_s: 0.0,
+        host_bytes: 0,
     };
     Ok((
         DeviceWeights {

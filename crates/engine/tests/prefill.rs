@@ -30,16 +30,29 @@ struct Ctx {
     ids: Vec<u32>,
 }
 
+/// Deterministic filler for the tests that only need a long prompt (the comparisons do not read it).
+fn long_text(n: usize) -> String {
+    let para = "Telecommunications evolved from the electric telegraph through telephony, radio, \
+                coaxial cable, microwave relay, satellites, and optical fiber, each generation reshaping \
+                how societies exchange information and how networks are engineered for capacity, latency, \
+                and resilience. ";
+    // ~48 tokens per paragraph
+    para.repeat(n.div_ceil(40) + 2)
+}
+
 fn setup(n: usize) -> Ctx {
-    let prompt = Path::new(env!("HOME")).join("Tiel/prompts/long.txt");
-    setup_from(n, &benchrun::default_model(), &prompt)
+    setup_from_text(n, &benchrun::default_model(), &long_text(n))
 }
 
 fn setup_from(n: usize, model: &Path, prompt: &Path) -> Ctx {
+    let text = std::fs::read_to_string(prompt).unwrap();
+    setup_from_text(n, model, &text)
+}
+
+fn setup_from_text(n: usize, model: &Path, text: &str) -> Ctx {
     let w = model::Weights::open(model).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
-    let text = std::fs::read_to_string(prompt).unwrap();
-    let ids: Vec<u32> = tok.encode(&text, true).into_iter().take(n).collect();
+    let ids: Vec<u32> = tok.encode(text, true).into_iter().take(n).collect();
     assert_eq!(ids.len(), n, "prompt too short");
     Ctx { w, ids }
 }
@@ -135,13 +148,6 @@ fn prefill_layers() {
         dec.prefill_bytes() as f64 / (1 << 20) as f64
     );
     assert!(worst_all < 0.2, "residual distance {worst_all:e}");
-}
-
-/// The gates of this file hold on the F16 cache. On the Q8_0 cache (`KV_Q8=1`) two runs that differ in the
-/// last bits of the cell inputs end 0.4–0.9 worst KL apart, exact f32 chunks included (TODO 7.7, re-gate
-/// of 2026-12-05), so there the numbers are printed and not asserted; TODO 9.1 judges that cache.
-fn kv_q8() -> bool {
-    std::env::var("KV_Q8").is_ok_and(|v| v == "1")
 }
 
 fn softmax_stats(l: &[f32]) -> (Vec<f64>, usize, f64) {
@@ -258,10 +264,6 @@ fn prefill_vs_steps() {
         nll_w / ns as f64,
         nll_g / ns as f64
     );
-    if kv_q8() {
-        println!("Q8_0 cache: reported only (TODO 7.5)");
-        return;
-    }
     assert!(kl_mean <= 2e-2, "mean KL {kl_mean:e}");
     assert!(kl_max <= 0.25, "worst KL {kl_max:e}");
     assert!(same * 100 >= ns * 95, "top-1 {same}/{ns}");
@@ -378,11 +380,9 @@ fn prefill_profile() {
     );
     let model = std::env::var_os("AMD_ENGINE_MODEL")
         .map_or_else(benchrun::default_model, |path| benchrun::repo().join(path));
-    let kv_q8 = std::env::var("KV_Q8").is_ok_and(|v| v == "1");
     let prefill_env = [
         "PF_F16",
         "PF_EXACT",
-        "PF_ATTN_WMMA",
         "PF_MOE_MV",
         "PF_MTP_BATCH",
         "PF_DENSE_CORRECTION",
@@ -398,7 +398,7 @@ fn prefill_profile() {
                 "prompt": prompt,
                 "prompt_sha256": benchrun::sha256_file(&prompt),
                 "ctx": ctx,
-                "kv": if kv_q8 { "q8_0" } else { "f16" },
+                "kv": "q4_0",
                 "mtp": mtp == 1,
                 "chunk_tokens": cn,
                 "max_chunk_tokens": engine::decode::pf_max(),
@@ -414,14 +414,13 @@ fn prefill_profile() {
     let result: gpu::Result<()> = (|| {
         let g = Gpu::new()?;
         let (dw, _) = load(&g, &c.w.model, 1 << 30)?;
-        let mut dec = Decoder::with_kv(
+        let mut dec = Decoder::new(
             &g,
             &dw,
             ctx as u32,
             c.w.cfg.rms_eps,
             c.w.cfg.rope_freq_base as f32,
             false,
-            kv_q8,
         )?;
         dec.prefill_alloc()?;
         dec.prefill(&c.ids[..cn], 0, &c.ples(0, cn), mtp == 1)?;
@@ -566,10 +565,6 @@ fn prefill_mtp() {
         "drafts after a {np}-token prefill: {same}/{total} equal to the step path (first drafts {first}/{rounds})"
     );
     // even exact f32 chunks flip a few second and third drafts (flat distributions, TODO 3.11)
-    if kv_q8() {
-        println!("Q8_0 cache: reported only (TODO 7.5)");
-        return;
-    }
     let need = if exact { 95 } else { 90 };
     assert!(same * 100 >= total * need, "{same}/{total}");
     assert!(first * 100 >= rounds * 95, "first drafts {first}/{rounds}");
@@ -877,7 +872,7 @@ fn vs_llama() {
         println!(
             "{name} (positions {first} … {}, {} K/V): KL mean {kl_mean:.2e} worst {kl_max:.2e}; top-1 equal {same}/{ns}; NLL llama.cpp {:.4} engine {:.4} (Δ {dn:+.4}); perplexity {:.3} / {:.3}",
             first + ns - 1,
-            if kv_q8() { "Q8_0" } else { "F16" },
+            "q4_0",
             nll_l / ns as f64,
             nll_e / ns as f64,
             (nll_l / ns as f64).exp(),
@@ -941,7 +936,7 @@ fn vs_llama_dump() {
     )
     .unwrap();
     let sys = std::env::var("Q91B_ENGINE_LABEL")
-        .unwrap_or_else(|_| if kv_q8() { "eq8" } else { "ef16" }.into());
+        .unwrap_or_else(|_| "eq4".into());
     assert!(!sys.is_empty() && sys.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
     let greedy = SampleParams::greedy();
     for (name, corpus, first, count, prefill) in sets {

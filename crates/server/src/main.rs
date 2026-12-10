@@ -1,6 +1,6 @@
 //! amd-engine-server: the engine behind an OpenAI-compatible endpoint.
 //!
-//!   amd-engine-server [--host 127.0.0.1] [--port 8090] [--ctx 131072 (65536 | 262144)] [--kv q8|f16] [--spec 2]
+//!   amd-engine-server [--host 0.0.0.0] [--port 8080] [--ctx 524288 (65536 | 131072 | 262144 | 393216 | 524288)] [--spec 3]
 //!       [--margins 0.5,1[,m3] | --no-margins] [--shortlist 40960] [--idle-unload SECONDS]
 //!       [--round-log FILE] [--suffix auto|K | --no-suffix] [--prefill f16|dense|split]
 //!       [--mmproj FILE [--image-min-tokens 1024] [--image-max-tokens 1024] [--vision-reserve 256]]
@@ -26,9 +26,9 @@
 //! heap, after the model is loaded, has more than MIB free (at least 256); the rest is copied from host
 //! memory for every image that is encoded. A value above the free heap keeps all of them in host memory.
 //!
-//! The model (`AMD_ENGINE_MODEL`, default the GGUF in `~/Downloads`) is opened at start for the
-//! tokenizer and the chat template; it is loaded into VRAM by the first chat request, and only if the
-//! card has room (the same budget check as every engine run). Nothing touches the GPU before that.
+//! The model (`AMD_ENGINE_MODEL`, default the Ora 3.5bpw GGUF in `~/fast-models`) is opened at start for the
+//! tokenizer and the chat template. The engine worker preloads the model, vision tower, K/V cache,
+//! prefill scratch and pinned PLE table at startup, before it takes its first request.
 
 use server::api::{App, router};
 use server::engine_worker::{self, Options};
@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-const DEFAULT_MODEL: &str = "Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf";
+const DEFAULT_MODEL: &str = "fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf";
 
 fn die(msg: String) -> ! {
     eprintln!("amd-engine-server: {msg}");
@@ -54,25 +54,27 @@ fn main() {
     };
     let parsed = |k: &str, d: &str| arg(k).unwrap_or_else(|| d.to_string());
     let mut opt = Options::serving();
-    opt.ctx = match parsed("--ctx", "131072").as_str() {
+    opt.ctx = match parsed("--ctx", "524288").as_str() {
         "65536" => 65536,
         "131072" => 131072,
-        // tiered K/V cache (TODO T2): the K/V history in host memory, a ring of it on the card
+        // all contexts keep their K/V on the card by default; KV_HOT=auto brings back the tiered
+        // ring (history in host memory); KV_HOT=N caps the ring at N cells
         "262144" => 262144,
-        o => die(format!("--ctx {o}: 65536, 131072 or 262144")),
+        "393216" => 393216,
+        "524288" => 524288,
+        o => die(format!("--ctx {o}: 65536, 131072, 262144, 393216 or 524288 (default 524288)")),
     };
-    opt.kv_q8 = match parsed("--kv", if opt.ctx > 65536 { "q8" } else { "f16" }).as_str() {
-        "q8" => true,
-        "f16" => false,
-        o => die(format!("--kv {o}: q8 or f16")),
-    };
-    let n: usize = match parsed("--spec", "2").parse() {
+    let n: usize = match parsed("--spec", "3").parse() {
         Ok(d) if d <= 3 => d,
         _ => die("--spec: 0 to 3".into()),
     };
-    // margins: two gate depth 2 (default 0.5,1), three gate depth 3 (TODO S2); a count that does not
-    // match the depth is ignored
-    let mut margins = if n == 2 { opt.depth.margins() } else { None };
+    // margins: three gate depth 3 (default 0.5 / 1 / 2.5 on Ora), two gate depth 2; a count that
+    // does not match the depth is ignored
+    let mut margins = match n {
+        2 => Some(vec![0.5, 1.0]),
+        3 => opt.depth.margins(),
+        _ => None,
+    };
     if a.iter().any(|x| x == "--no-margins") {
         margins = None;
     } else if let Some(m) = arg("--margins") {
@@ -156,8 +158,8 @@ fn main() {
     });
     let addr = format!(
         "{}:{}",
-        parsed("--host", "127.0.0.1"),
-        parsed("--port", "8090")
+        parsed("--host", "0.0.0.0"),
+        parsed("--port", "8080")
     );
 
     let path = std::env::var("AMD_ENGINE_MODEL")
@@ -180,8 +182,11 @@ fn main() {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let loaded = Arc::new(AtomicBool::new(false));
+    let admin = server::admin::Admin::new();
     let mut app =
         App::new(&w.model, opt.ctx as usize, tx, loaded.clone()).unwrap_or_else(|e| die(e));
+    app.admin = admin.clone();
+    admin.set_engine(engine_worker::idle_state(&opt));
     if let Some(v) = &opt.vision {
         let m = model::gguf::Model::open(&v.mmproj)
             .unwrap_or_else(|e| die(format!("cannot open {}: {e}", v.mmproj.display())));
@@ -196,7 +201,7 @@ fn main() {
     app.config = serde_json::json!({
         "mmproj": opt.vision.as_ref().map(|v| v.mmproj.display().to_string()),
         "image_tokens": opt.vision.as_ref().map(|_| [image_min, image_max, image_cap]),
-        "kv": if opt.kv_q8 { "q8_0" } else { "f16" },
+        "kv": "q4_0",
         "spec_depth": opt.depth.drafts(),
         "margins": opt.depth.margins(),
         "suffix": opt.suffix.map(|p| p.min_k),
@@ -217,7 +222,10 @@ fn main() {
     let (eog, special) = (app.eog.clone(), app.tok.special_ids());
     let worker = std::thread::Builder::new()
         .name("engine".into())
-        .spawn(move || engine_worker::run(rx, w, eog, special, opt, loaded))
+        .spawn({
+            let admin = admin.clone();
+            move || engine_worker::run(rx, w, eog, special, opt, loaded, admin)
+        })
         .unwrap();
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -226,6 +234,7 @@ fn main() {
         .build()
         .unwrap();
     rt.block_on(async {
+        admin.spawn_monitor();
         let listener = tokio::net::TcpListener::bind(&addr)
             .await
             .unwrap_or_else(|e| die(format!("cannot listen on {addr}: {e}")));

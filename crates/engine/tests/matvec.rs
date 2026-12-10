@@ -16,10 +16,11 @@ fn as_bytes<T>(v: &[T]) -> &[u8] {
 #[test]
 #[ignore = "needs the GPU"]
 fn matvec_all_types() {
-    let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
-    )
-    .unwrap();
+    let model_path = std::env::var_os("AMD_ENGINE_MODEL").map_or_else(
+        || Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"),
+        Into::into,
+    );
+    let m = Model::open(model_path).unwrap();
     // first tensor of every (type, K) pair among the matrices of shard 1
     let mut cases: Vec<&gguf::TensorInfo> = Vec::new();
     for t in m.tensors() {
@@ -164,7 +165,7 @@ fn mv_sweep() {
     use engine::weights::load;
     use gpu::Heap;
     let mp = std::path::Path::new(env!("HOME"))
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = gpu::Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -226,7 +227,7 @@ fn mv_cols() {
     use engine::weights::load;
     use gpu::Heap;
     let mp = std::path::Path::new(env!("HOME"))
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = gpu::Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -303,14 +304,10 @@ fn mv_cols() {
         );
         assert!(same, "{name}");
     }
-    // The rows-walking dense kernels (TODO K2: `mvd_q5_k`, `mvd_q8_0`): 2, 3 and 4 columns at once must
-    // equal their own 1-column calls bit for bit. Against the skeleton only
-    // the last bits may differ (the two forms sum in different orders).
-    for name in [
-        "blk.0.attn_qkv_gate.weight",
-        "blk.0.ssm_out.weight",
-        "blk.3.attn_output.weight",
-    ] {
+    // The rows-walking dense kernel (TODO K2: `mvd_q5_k`): 2, 3 and 4 columns at once must equal
+    // their own 1-column calls bit for bit. Against the skeleton only the last bits may differ (the
+    // two forms sum in different orders). The Ora model's only such matrix is the shared expert gate (K = 2048).
+    for name in ["blk.0.ffn_gate_shexp.weight"] {
         let t = dw.get(name).unwrap();
         if engine::matvec::dense_rows_kernel(t.ty, t.dims[0], t.dims[1] as u32).is_none() {
             println!("{name}: no rows kernel in this run");
@@ -578,18 +575,20 @@ fn mv_one(
 
 /// The arithmetic of `kernels/mvd_q5_k.comp` (TODO K2) on the CPU, lane by lane in f32 — sub-block decode
 /// from the five 16-byte loads, Σ x once per lane, xor-shuffle reduction per wave, join of the two waves —
-/// against the f64 reference on rows of a real `attn_qkv_gate`. Checks the decode and the index maps
+/// against the f64 reference on rows of the shared expert's `ffn_gate_shexp`. Checks the decode and the index maps
 /// without the GPU; the kernel itself is checked by `matvec_all_types` and `mv_cols`.
 #[test]
 fn mvd_q5_k_host() {
-    let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
-    )
-    .unwrap();
-    let t = (m.tensors().iter())
-        .find(|t| t.name == "blk.0.attn_qkv_gate.weight")
-        .unwrap();
-    assert_eq!((t.ty, t.dims[0]), (gguf::GgmlType::Q5_K, 2048));
+    let model_path = std::env::var_os("AMD_ENGINE_MODEL").map_or_else(
+        || Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"),
+        Into::into,
+    );
+    let m = Model::open(model_path).unwrap();
+    let t = m.tensor("blk.0.ffn_gate_shexp.weight").unwrap();
+    assert_eq!(
+        (t.ty, t.dims[0], t.dims[1]),
+        (gguf::GgmlType::Q5_K, 2048, 512)
+    );
     let x: Vec<f32> = (0..2048u32)
         .map(|i| {
             let h = i.wrapping_mul(2_654_435_761) ^ 0x5bd1_e995;
@@ -608,7 +607,7 @@ fn mvd_q5_k_host() {
         }
     };
     let mut worst = 0f64;
-    for r0 in [0u64, 4096, 12288 - 64] {
+    for r0 in [0u64, 256, 512 - 64] {
         let n = 64u64;
         let (want, abs) = reference(&m, t, r0, n, &x);
         for (ri, row) in m.rows(t, r0, n).chunks_exact(1408).enumerate() {
@@ -664,199 +663,6 @@ fn mvd_q5_k_host() {
         }
     }
     println!("mvd_q5_k on the CPU, 192 rows: worst relative error {worst:.2e}");
-}
-
-/// `mvd_q8_0` on every matrix it serves (TODO K2 (b)): all Q8_0 tensors with K 4096 and 2048 rows — the
-/// 30 `ssm_out` and the `attn_output` of every attention layer — four columns at once on the device's
-/// copy of the weights against the f64 reference, all rows. The columns differ in kind: uniform noise, a
-/// few large activations, mostly zeros, small magnitudes.
-/// `cargo test -p engine --release --test matvec mvd_q8_0_layers -- --ignored --nocapture`
-#[test]
-#[ignore = "needs the GPU"]
-fn mvd_q8_0_layers() {
-    use engine::matvec::{Batch, dense_rows_kernel};
-    use gguf::GgmlType;
-    let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
-    )
-    .unwrap();
-    let d = dense_rows_kernel(GgmlType::Q8_0, 4096, 2048).expect("MVD turns mvd_q8_0 off");
-    let g = Gpu::new().unwrap();
-    let (dw, _) = engine::weights::load(&g, &m, 1 << 30).unwrap();
-    let mv = MatVec::new(&g).unwrap();
-    let mut ar = g.arena(Heap::Bar, 1 << 20).unwrap();
-    let x = ar.alloc(4 * 4096 * 4).unwrap().addr;
-    let y = ar.alloc(4 * 2048 * 4).unwrap().addr;
-    let base = ar.buffer.addr;
-    let mut st = Staging::new(&g, 1 << 20).unwrap();
-    let noise = |i: u32, salt: u32| {
-        let h = (i ^ salt.wrapping_mul(0x9e37_79b9)).wrapping_mul(2_654_435_761) ^ 0x5bd1_e995;
-        (h >> 8) as f32 / (1u32 << 23) as f32 - 1.0
-    };
-    let xs: Vec<Vec<f32>> = vec![
-        (0..4096).map(|i| noise(i, 1)).collect(),
-        (0..4096)
-            .map(|i| noise(i, 2) * if i % 97 == 0 { 60.0 } else { 1.0 })
-            .collect(),
-        (0..4096)
-            .map(|i| if i % 11 == 0 { noise(i, 3) } else { 0.0 })
-            .collect(),
-        (0..4096).map(|i| 1e-3 * noise(i, 4)).collect(),
-    ];
-    for (c, xc) in xs.iter().enumerate() {
-        st.upload(
-            &g,
-            &ar.buffer,
-            x - base + (c * 4096 * 4) as u64,
-            as_bytes(xc),
-        )
-        .unwrap();
-    }
-    st.flush(&g).unwrap();
-    let (mut n, mut worst) = ([0usize; 2], [0f64; 2]);
-    for t in m.tensors() {
-        if t.shard != 0 || t.ty != GgmlType::Q8_0 || t.dims != [4096, 2048] {
-            continue;
-        }
-        let kind = if t.name.ends_with("ssm_out.weight") {
-            0
-        } else {
-            assert!(t.name.ends_with("attn_output.weight"), "{}", t.name);
-            1
-        };
-        let dt = dw.get(&t.name).unwrap();
-        let mut rec = g.record(false).unwrap();
-        rec.fill(&ar.buffer, y - base, 4 * 2048 * 4, 0x7fc0_0000);
-        rec.barrier();
-        let bt = Batch::cols(4, 4096, 2048);
-        mv.record_batch(&mut rec, dt.ty, dt.addr, 4096, 2048, x, y, &bt);
-        rec.barrier_host();
-        g.run(&rec.finish().unwrap()).unwrap();
-        let mut got = vec![0f32; 4 * 2048];
-        g.download(&ar.buffer, y - base, unsafe {
-            std::slice::from_raw_parts_mut(got.as_mut_ptr() as *mut u8, got.len() * 4)
-        })
-        .unwrap();
-        for (c, xc) in xs.iter().enumerate() {
-            let (want, abs) = reference(&m, t, 0, 2048, xc);
-            for r in 0..2048 {
-                let v = got[2048 * c + r];
-                let e = (v as f64 - want[r]).abs() / abs[r].max(1e-30);
-                assert!(
-                    e <= TOL,
-                    "{} column {c} row {r}: {v} against {}, {e:.2e}",
-                    t.name,
-                    want[r]
-                );
-                worst[kind] = worst[kind].max(e);
-            }
-        }
-        n[kind] += 1;
-    }
-    assert!(n[0] == 30 && n[1] >= 10, "tensors found: {n:?}");
-    println!(
-        "mvd_q8_0 ({} rows per workgroup, {} threads), 4 columns × 2048 rows against f64: {} ssm_out worst \
-         {:.2e}, {} attn_output worst {:.2e} (tolerance {TOL:e})",
-        d.rpg, d.wg, n[0], worst[0], n[1], worst[1]
-    );
-    st.destroy(&g);
-    mv.destroy(&g);
-    g.free(ar.buffer);
-    dw.free(&g);
-}
-
-/// The arithmetic of `kernels/mvd_q8_0.comp` (TODO K2 (b), `inc/rows_q8_0.glsl`) on the CPU, lane by lane
-/// in f32 — the nine aligned words over every lane's 34-byte block, the 16-bit shift of even blocks,
-/// xor-shuffle reduction per wave, join of the four waves — against the f64 reference on rows of a real
-/// `ssm_out`; and the slot of wave sums every row of a workgroup gets, for every shape the kernel takes.
-/// Checks the decode and the index maps without the GPU; the kernel itself is checked by
-/// `matvec_all_types`, `mv_cols` and `mvd_q8_0_layers`.
-#[test]
-fn mvd_q8_0_host() {
-    let m = Model::open(
-        Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"),
-    )
-    .unwrap();
-    let t = m.tensor("blk.0.ssm_out.weight").unwrap();
-    assert_eq!(
-        (t.ty, t.dims[0], t.ty.row_bytes(4096)),
-        (gguf::GgmlType::Q8_0, 4096, 4352)
-    );
-    let x: Vec<f32> = (0..4096u32)
-        .map(|i| {
-            let h = i.wrapping_mul(2_654_435_761) ^ 0x5bd1_e995;
-            (h >> 8) as f32 / (1u32 << 23) as f32 - 1.0
-        })
-        .collect();
-    let mut worst = 0f64;
-    for r0 in [0u64, 1024, 2048 - 64] {
-        let n = 64u64;
-        let (want, abs) = reference(&m, t, r0, n, &x);
-        for (ri, row) in m.rows(t, r0, n).chunks_exact(4352).enumerate() {
-            let mut waves = [0f32; 4];
-            for (wave, sum) in waves.iter_mut().enumerate() {
-                let mut v = [0f32; 32];
-                for (lane, v) in v.iter_mut().enumerate() {
-                    let bk = 32 * wave + lane;
-                    let base = (34 * bk) & !3;
-                    let u: [u32; 9] = std::array::from_fn(|i| {
-                        u32::from_le_bytes(row[base + 4 * i..base + 4 * i + 4].try_into().unwrap())
-                    });
-                    let odd = bk & 1 == 1;
-                    let d = quant::f16_to_f32(if odd {
-                        (u[0] >> 16) as u16
-                    } else {
-                        u[0] as u16
-                    });
-                    let xr = &x[32 * bk..][..32];
-                    let mut s = 0f32;
-                    for g in 0..8 {
-                        let q = if odd {
-                            u[g + 1]
-                        } else {
-                            (u[g] >> 16) | (u[g + 1] << 16)
-                        };
-                        let wv: [f32; 4] =
-                            std::array::from_fn(|e| ((q >> (8 * e)) as u8 as i8) as f32);
-                        let xg = &xr[4 * g..][..4];
-                        s += wv[0] * xg[0] + wv[1] * xg[1] + wv[2] * xg[2] + wv[3] * xg[3];
-                    }
-                    *v = d * s;
-                }
-                for o in [16usize, 8, 4, 2, 1] {
-                    let old = v;
-                    for l in 0..32 {
-                        v[l] = old[l] + old[l ^ o];
-                    }
-                }
-                *sum = v[0];
-            }
-            let y = (waves[0] + waves[1]) + (waves[2] + waves[3]);
-            let e = (y as f64 - want[ri]).abs() / abs[ri].max(1e-30);
-            assert!(
-                e <= TOL,
-                "row {}: {y} against {}, {e:.2e}",
-                r0 + ri as u64,
-                want[ri]
-            );
-            worst = worst.max(e);
-        }
-    }
-    for rpg in [8u32, 16, 32, 64] {
-        for wg in [128u32, 256] {
-            let streams = wg / 128;
-            let mut slots = vec![0u32; rpg as usize];
-            for stream in 0..streams {
-                for i in 0..rpg.div_ceil(streams) {
-                    if let Some(s) = slots.get_mut((stream + streams * i) as usize) {
-                        *s += 1;
-                    }
-                }
-            }
-            assert!(slots.iter().all(|&n| n == 1), "rpg {rpg}, wg {wg}: slots");
-        }
-    }
-    println!("mvd_q8_0 on the CPU, 192 rows: worst relative error {worst:.2e}");
 }
 
 /// TODO K5: the skeleton's virtual lanes (`VLPR` in `kernels/inc/matvec.glsl`) on the CPU in f32 — VL lanes
@@ -963,7 +769,7 @@ fn mv_virtual_lanes() {
     use engine::weights::load;
     use gguf::GgmlType;
     let mp = std::path::Path::new(env!("HOME"))
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = gpu::Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -1158,7 +964,7 @@ fn mvr_forms_same_bits() {
     use engine::weights::load;
     use gguf::GgmlType;
     let mp = std::path::Path::new(env!("HOME"))
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = gpu::Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();

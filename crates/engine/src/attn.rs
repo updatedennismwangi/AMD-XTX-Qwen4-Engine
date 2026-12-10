@@ -210,8 +210,8 @@ impl AttnW {
 
 /// KV + indexer cache of one attention layer (`research/05` §3), laid out in one block at `base`:
 /// K plane, V plane, pooled indexer keys f16 `[block][128]`, raw-key ring f16 `[8][128]`. A plane is
-/// F16 `[cell][2][256]` (1,024 B per cell) or, with `q8`, Q8_0 `[cell][2]{f16 d[8]; i8 q[256]}` (544 B
-/// per cell: ggml's Q8_0 values, scales in front). Contents for cells ≥ the sequence length are don't-care.
+/// F16 `[cell][2][256]` (1,024 B per cell), Q8_0 `[cell][2]{f16 d[8]; i8 q[256]}` (544 B) or Q4_0
+/// `[cell][2]{f16 d[8]; u8 qs[128]}` (288 B). Contents for cells ≥ the sequence length are don't-care.
 ///
 /// Tiered (TODO T2, `hot < ctx`): the K and V planes at `base` are rings of `hot` cells (cell `c` at slot
 /// `c % hot`), and `host` is a second block in host memory with both planes whole (K, then V, `ctx` cells
@@ -221,7 +221,6 @@ impl AttnW {
 pub struct AttnCache {
     pub ctx: u32,
     pub base: u64,
-    pub q8: bool,
     /// Cells per plane on the card: `ctx`, or the ring's size.
     pub hot: u32,
     /// Device address of the host block of a tiered cache; 0 otherwise.
@@ -235,22 +234,18 @@ pub struct AttnCache {
 /// Smallest ring of a tiered cache: the kernels read a cell from host memory once it is `hot` − 2048
 /// positions behind, and a prefill chunk writes up to 1,087 cells ahead of the mirrored ones.
 pub const HOT_MIN: u32 = 4096;
-/// Cells per K/V plane on the card for a context of `ctx` cells: `ctx` (every cell there), or the ring of
-/// a tiered cache (TODO T2). Tiered above 131072: the ring takes what today's cache at 131072 with Q8_0
-/// cells takes less the pooled keys, in steps of 4,096 cells. `KV_HOT=n` (tests): a ring of `n` cells at
-/// any context above `n`.
-pub fn kv_hot(ctx: u32, q8: bool) -> u32 {
+/// Bytes of one K/V cell (both kv heads) in the serving format, Q4_0.
+pub const KV_CELL_BYTES: u64 = 288;
+/// Card bytes the automatic tier ring gets: the Q8_0 cache of 131072 cells (the old serving budget),
+/// so q4 doubles it. Used by [`kv_hot_tiered`], not by the default all-context cache.
+pub const KV_CARD_BUDGET: u64 = 2 * 131072 * 544 + (131072 / 4) * 128 * 2 + 8 * 128 * 2;
+/// Cells per K/V plane on the card for a context of `ctx` cells. By default every cell is there:
+/// `kv_hot(ctx) == ctx`. `KV_HOT=auto` selects the old automatic ring plan
+/// ([`kv_hot_tiered`]); `KV_HOT=n` caps the ring at `n` cells.
+pub fn kv_hot(ctx: u32) -> u32 {
     let hot = match std::env::var("KV_HOT") {
-        Ok(v) => v.parse().expect("KV_HOT: cells"),
-        Err(_) if ctx > 131072 => {
-            // the slot cache (TODO T3) comes out of the same bytes; the ring then in steps of 1,024
-            let slots = kv_slots(ctx, 0);
-            let card = AttnCache::bytes(131072, true)
-                - (ctx as u64 / 4 + 8) * 256
-                - AttnCache::slot_bytes(ctx, q8, slots);
-            let step = if slots == 0 { 4096 } else { 1024 };
-            (card / (2 * AttnCache::cell_bytes(q8)) / step * step) as u32
-        }
+        Ok(v) if v == "auto" => kv_hot_tiered(ctx),
+        Ok(v) => v.parse().expect("KV_HOT: cells or auto"),
         Err(_) => ctx,
     };
     if hot >= ctx {
@@ -263,33 +258,50 @@ pub fn kv_hot(ctx: u32, q8: bool) -> u32 {
     hot
 }
 
+/// The old automatic tiered ring: above 131072 the ring takes what today's cache at 131072 with Q8_0
+/// cells takes less the pooled keys, in steps of 4,096 cells. Kept for `KV_HOT=auto` and the sizing
+/// test; it is not the default.
+pub fn kv_hot_tiered(ctx: u32) -> u32 {
+    if ctx <= 131072 {
+        return ctx;
+    }
+    // the slot cache (TODO T3) comes out of the same bytes; the ring then in steps of 1,024
+    let slots = kv_slots(ctx, 0);
+    // the budget the q8 cache at 131072 took; q4 cells give twice the ring at the same bytes
+    let card = KV_CARD_BUDGET
+        - (ctx as u64 / 4 + 8) * 256
+        - AttnCache::slot_bytes(ctx, slots);
+    let step = if slots == 0 { 4096 } else { 1024 };
+    let hot = (card / (2 * KV_CELL_BYTES) / step * step) as u32;
+    hot.min(ctx)
+}
+
 /// Cells a kernel may find written beyond the position of its column 0 (window columns, a padded chunk);
 /// the kernels' constant.
 pub const HOT_AHEAD: u32 = 2048;
 
 impl AttnCache {
     /// Bytes of one K or V plane cell.
-    pub fn cell_bytes(q8: bool) -> u64 {
-        if q8 { 544 } else { 1024 }
+    pub fn cell_bytes() -> u64 {
+        KV_CELL_BYTES
     }
-    pub fn bytes(ctx: u32, q8: bool) -> u64 {
+    pub fn bytes(ctx: u32) -> u64 {
         let c = ctx as u64;
-        2 * c * Self::cell_bytes(q8) + (c / 4) * 128 * 2 + 8 * 128 * 2
+        2 * c * KV_CELL_BYTES + (c / 4) * 128 * 2 + 8 * 128 * 2
     }
     /// Card bytes of a cache whose planes hold `hot` cells (`hot == ctx`: [`AttnCache::bytes`]).
-    pub fn bytes_hot(ctx: u32, q8: bool, hot: u32) -> u64 {
-        2 * hot as u64 * Self::cell_bytes(q8) + (ctx as u64 / 4) * 128 * 2 + 8 * 128 * 2
+    pub fn bytes_hot(ctx: u32, hot: u32) -> u64 {
+        2 * hot as u64 * KV_CELL_BYTES + (ctx as u64 / 4) * 128 * 2 + 8 * 128 * 2
     }
     /// Host bytes of a tiered cache: both planes whole.
-    pub fn host_bytes(ctx: u32, q8: bool) -> u64 {
-        2 * ctx as u64 * Self::cell_bytes(q8)
+    pub fn host_bytes(ctx: u32) -> u64 {
+        2 * ctx as u64 * KV_CELL_BYTES
     }
     /// An untiered cache at `base`.
-    pub fn plain(ctx: u32, base: u64, q8: bool) -> AttnCache {
+    pub fn plain(ctx: u32, base: u64) -> AttnCache {
         AttnCache {
             ctx,
             base,
-            q8,
             hot: ctx,
             host: 0,
             slots: 0,
@@ -307,7 +319,7 @@ impl AttnCache {
         self.base
     }
     pub fn v(&self) -> u64 {
-        self.base + self.hot as u64 * Self::cell_bytes(self.q8)
+        self.base + self.hot as u64 * KV_CELL_BYTES
     }
     /// Host K plane of a tiered cache (0 otherwise).
     pub fn hk(&self) -> u64 {
@@ -316,13 +328,13 @@ impl AttnCache {
     /// Host V plane of a tiered cache (0 otherwise).
     pub fn hv(&self) -> u64 {
         if self.tiered() {
-            self.host + self.ctx as u64 * Self::cell_bytes(self.q8)
+            self.host + self.ctx as u64 * KV_CELL_BYTES
         } else {
             0
         }
     }
     pub fn pooled(&self) -> u64 {
-        self.base + self.hot as u64 * 2 * Self::cell_bytes(self.q8)
+        self.base + self.hot as u64 * 2 * KV_CELL_BYTES
     }
     pub fn ring(&self) -> u64 {
         self.pooled() + (self.ctx as u64 / 4) * 256

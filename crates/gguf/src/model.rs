@@ -137,24 +137,25 @@ impl Model {
     /// file; `MADV_WILLNEED` is capped at the device's read-ahead size and loaded 0.2 of 10.7 GiB). The
     /// tensor's mmapped rows then cost no disk read on first touch.
     pub fn prefetch(&self, t: &TensorInfo) {
-        use std::os::unix::fs::FileExt;
         let f = &self.files[t.shard];
-        let (path, mut off, end) = (
+        let (path, off, end) = (
             f.path.clone(),
             f.data_offset + t.offset,
             f.data_offset + t.offset + t.n_bytes(),
         );
         std::thread::spawn(move || {
-            let Ok(file) = File::open(&path) else { return };
-            let mut buf = vec![0u8; 4 << 20];
-            while off < end {
-                let n = buf.len().min((end - off) as usize);
-                match file.read_at(&mut buf[..n], off) {
-                    Ok(k) if k > 0 => off += k as u64,
-                    _ => return,
-                }
-            }
+            let _ = prefetch_file(&path, off, end);
         });
+    }
+    /// [`Model::prefetch`] on the calling thread: returns after every byte is in the page cache. Used by
+    /// the server before it serves the first request, so the table is never read lazily per row.
+    pub fn prefetch_sync(&self, t: &TensorInfo) -> std::io::Result<u64> {
+        let f = &self.files[t.shard];
+        prefetch_file(
+            &f.path,
+            f.data_offset + t.offset,
+            f.data_offset + t.offset + t.n_bytes(),
+        )
     }
     /// Pins the shard that holds `t` in RAM (`mlock` of its whole mapping: what is not cached yet is
     /// read, and memory pressure cannot evict it afterwards). Meant for the n-gram table, which is its
@@ -178,4 +179,25 @@ impl Model {
         let d = self.data(t);
         &d[r0 as usize * rb..(r0 + n) as usize * rb]
     }
+}
+
+/// Plain sequential reads of `[off, end)` of `path` through the page cache, 4 MiB at a time.
+fn prefetch_file(path: &Path, mut off: u64, end: u64) -> std::io::Result<u64> {
+    use std::os::unix::fs::FileExt;
+    let file = File::open(path)?;
+    let mut buf = vec![0u8; 4 << 20];
+    let mut done = 0u64;
+    while off < end {
+        let n = buf.len().min((end - off) as usize);
+        match file.read_at(&mut buf[..n], off) {
+            Ok(0) => break,
+            Ok(k) => {
+                off += k as u64;
+                done += k as u64;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(done)
 }

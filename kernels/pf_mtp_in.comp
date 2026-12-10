@@ -9,7 +9,7 @@ layout(local_size_x = 256) in;
 layout(buffer_reference, scalar, buffer_reference_align = 2) writeonly buffer H16 { float16_t v[]; };
 layout(push_constant, scalar) uniform P {
     U32Buf tok;
-    U8Buf emb;
+    U16Buf emb;    // token_embd, BF16, 4096 B per row
     F32Buf enorm;
     F32Buf hnorm;
     F32Buf h;
@@ -22,13 +22,13 @@ layout(push_constant, scalar) uniform P {
 #include "mtp_input.glsl"
 void main() {
     uint s = gl_WorkGroupID.x, token = gl_WorkGroupID.y, t = gl_LocalInvocationIndex;
-    uint64_t row = uint64_t(p.emb) + uint64_t(p.tok.v[token]) * 1408ul;
+    uint64_t row = uint64_t(p.emb) + uint64_t(p.tok.v[token]) * 4096ul;
     F32Buf h = token == 0u ? p.first_h : F32Buf(uint64_t(p.h) + uint64_t(token - 1u) * 32768ul);
     float e[8], hv[8];
     float se = 0.0, sh = 0.0;
     [[unroll]] for (uint j = 0u; j < 8u; j++) {
         uint i = t + 256u * j;
-        e[j] = q5k(row, i);
+        e[j] = bf16_row(row, i);
         hv[j] = h.v[2048u * s + i];
         se += e[j] * e[j];
         sh += hv[j] * hv[j];

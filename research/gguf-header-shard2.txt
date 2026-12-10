@@ -1,4 +1,4 @@
-# /home/user/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+# Qwen4-35B-A3B-Ora-3.5bpw-00002-of-00002.gguf (local path omitted)
 version=3 tensors=1 kv=3
 split.no = 1
 split.count = 2

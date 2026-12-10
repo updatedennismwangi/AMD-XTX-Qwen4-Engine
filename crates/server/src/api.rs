@@ -38,6 +38,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 mod images;
 pub use images::VisionApi;
+mod log;
+pub use log::ApiLog;
 mod prepare;
 pub use prepare::*;
 mod prompt_tokens;
@@ -68,6 +70,8 @@ pub struct Metrics {
 pub struct App {
     pub tok: Tokenizer,
     pub tpl: ChatTemplate,
+    /// Management console state and controls.
+    pub admin: Arc<crate::admin::Admin>,
     prompt_tokens: Option<PromptTokens>,
     /// Image input (TODO V7): set by `main` when the server runs with `--mmproj`.
     pub vision: Option<VisionApi>,
@@ -86,6 +90,8 @@ pub struct App {
     /// The engine's settings as `/v1/models` reports them (`meta.engine`), for the benchmark's
     /// environment block (TODO B1). Set by `main`.
     pub config: Value,
+    /// Opt-in request/response log (`AMD_ENGINE_API_LOG`).
+    pub api_log: Option<Arc<ApiLog>>,
     started: u64,
     next_id: AtomicU64,
 }
@@ -115,6 +121,7 @@ impl App {
         Ok(App {
             tok,
             tpl,
+            admin: crate::admin::Admin::new(),
             prompt_tokens,
             vision: None,
             ctx,
@@ -125,6 +132,7 @@ impl App {
             stream_wait: Duration::from_secs(3),
             metrics: Metrics::default(),
             config: json!({}),
+            api_log: ApiLog::from_env()?,
             started: now(),
             next_id: AtomicU64::new(0),
         })
@@ -159,6 +167,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/tokenize", post(tokenize))
         .route("/detokenize", post(detokenize))
         .route("/apply-template", post(apply_template))
+        .merge(crate::admin::routes())
         // a full context of text is a few MB of JSON; tool results are escaped on top
         .layer(DefaultBodyLimit::max(64 << 20))
         .with_state(app)

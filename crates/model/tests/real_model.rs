@@ -2,7 +2,7 @@ use model::{Mixer, Weights};
 use std::path::Path;
 
 fn open() -> Option<Weights> {
-    let p = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let p = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     p.exists().then(|| Weights::open(&p).unwrap())
 }
 

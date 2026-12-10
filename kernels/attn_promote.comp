@@ -22,10 +22,9 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_KHR_shader_subgroup_ballot : require
 layout(local_size_x = 64) in;
-// 0: F16 cells (512 B per kv head), 1: Q8_0 cells (272 B)
-layout(constant_id = 0) const uint KVQ8 = 0;
-layout(constant_id = 1) const uint HOT = 4096;
-layout(constant_id = 2) const uint SLOTS = 2048;
+// Q4_0 cells (144 B per kv head)
+layout(constant_id = 0) const uint HOT = 4096;
+layout(constant_id = 1) const uint SLOTS = 2048;
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer A32 { uint v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) readonly buffer R128 { uvec4 v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 16) writeonly buffer O128 { uvec4 v[]; };
@@ -63,8 +62,8 @@ void main() {
         p.owner.v[s] = b;
     }
     s = subgroupBroadcastFirst(s);
-    // a block of a plane: 4 cells × 2 kv heads = 2,176 B (Q8_0) or 4,096 B (F16), in 16-byte words
-    uint n = KVQ8 != 0u ? 136u : 256u;
+    // a block of a plane: 4 cells × 2 kv heads = 1,152 B (Q4_0), 2,176 B (Q8_0) or 4,096 B (F16)
+    uint n = 72u;
     uint64_t from = uint64_t(b) * uint64_t(16u * n), to = uint64_t(s) * uint64_t(16u * n);
     for (uint t = l; t < n; t += 32u) {
         O128(p.sk + to).v[t] = R128(p.kh + from).v[t];

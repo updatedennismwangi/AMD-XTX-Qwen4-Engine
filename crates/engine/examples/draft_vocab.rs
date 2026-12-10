@@ -53,7 +53,7 @@ fn main() {
     assert!(a.len() >= 3, "usage: draft_vocab OUT.u32 DIR [DIR ...]");
     let home = env!("HOME");
     let w = model::Weights::open(format!(
-        "{home}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+        "{home}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"
     ))
     .unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();

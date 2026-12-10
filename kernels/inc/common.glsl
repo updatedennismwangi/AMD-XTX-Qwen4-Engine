@@ -10,4 +10,5 @@
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer F32Buf { float v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer U32Buf { uint v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 2) buffer F16Buf { float16_t v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 2) buffer U16Buf { uint16_t v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 1) buffer U8Buf { uint8_t v[]; };

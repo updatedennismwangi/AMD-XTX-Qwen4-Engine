@@ -50,7 +50,7 @@ fn mid(mut v: Vec<f64>) -> (f64, f64) {
 fn window_own() {
     let reps = env("OWN_REPS", 64);
     let tokens = env("OWN_TOKENS", 6000);
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =

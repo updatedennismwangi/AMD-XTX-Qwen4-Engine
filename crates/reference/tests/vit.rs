@@ -13,7 +13,7 @@ fn root() -> PathBuf {
 fn mmproj() -> Option<gguf::Model> {
     let p = std::env::var("AMD_MMPROJ").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf",
+            "{}/fast-models/mmproj-BF16.gguf",
             std::env::var("HOME").unwrap()
         )
     });

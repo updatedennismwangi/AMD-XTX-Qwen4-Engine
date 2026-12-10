@@ -56,15 +56,9 @@ impl<'g> Decoder<'g> {
             }
             r.barrier();
         }
-        r.dispatch(
-            &self.k.ple.embed,
-            [8, n, 1],
-            &EmbedArgs {
-                step: pf.pstep.addr,
-                emb: self.ple.emb,
-                res: a.res,
-            },
-        );
+        self.k
+            .ple
+            .record_embed_cols(&mut r, &self.ple, pf.pstep.addr, a.res, n);
         r.barrier();
         if pf.img_on {
             pf.img.as_ref().unwrap().record_embed(&mut r, n, a.res);
@@ -165,11 +159,7 @@ impl<'g> Decoder<'g> {
         }
         let mut pf = match self.pf.take() {
             Some(p) => p,
-            None => Box::new(Prefill::new(
-                self.gpu,
-                self.ctx,
-                self.kv_hot().unwrap_or(0),
-            )?),
+            None => Box::new(Prefill::new(self.gpu, self.ctx)?),
         };
         pf.img_on = !images.is_empty();
         if pf.img_on {
@@ -251,11 +241,7 @@ impl<'g> Decoder<'g> {
     /// it fails the load (`OutOfBudget`) instead of the first long prompt.
     pub fn prefill_alloc(&mut self) -> Result<()> {
         if self.pf.is_none() {
-            self.pf = Some(Box::new(Prefill::new(
-                self.gpu,
-                self.ctx,
-                self.kv_hot().unwrap_or(0),
-            )?));
+            self.pf = Some(Box::new(Prefill::new(self.gpu, self.ctx)?));
         }
         Ok(())
     }

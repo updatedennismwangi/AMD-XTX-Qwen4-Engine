@@ -5,7 +5,7 @@ use std::process::Command;
 fn paths() -> Option<(PathBuf, PathBuf)> {
     let h = Path::new(env!("HOME"));
     let bin = h.join("llama.cpp-qwen4/build-ref/bin/llama-tokenize");
-    let model = h.join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let model = h.join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     (bin.exists() && model.exists()).then_some((bin, model))
 }
 

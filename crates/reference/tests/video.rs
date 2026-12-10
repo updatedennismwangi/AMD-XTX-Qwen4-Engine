@@ -20,7 +20,7 @@ fn root() -> PathBuf {
 fn mmproj() -> Option<gguf::Model> {
     let p = std::env::var("AMD_MMPROJ").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf",
+            "{}/fast-models/mmproj-BF16.gguf",
             std::env::var("HOME").unwrap()
         )
     });
@@ -30,7 +30,7 @@ fn mmproj() -> Option<gguf::Model> {
 fn weights() -> Option<model::Weights> {
     let p = std::env::var("AMD_ENGINE_MODEL").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "{}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf",
             std::env::var("HOME").unwrap()
         )
     });
@@ -295,7 +295,7 @@ fn run(
         w,
         Opts {
             act,
-            kv_f16: act == Act::LlamaCpu,
+            kv_f16: act == Act::LlamaCpu, kv_q4: false,
         },
     );
     let mut st = State::new(w);
@@ -446,7 +446,7 @@ fn layers_after_video() {
         &w,
         Opts {
             act: Act::LlamaCpu,
-            kv_f16: true,
+            kv_f16: true, kv_q4: false,
         },
     );
     let mut st = State::new(&w);
@@ -561,7 +561,7 @@ fn prefix_sensitivity() {
     let v = w.cfg.vocab;
     let mut outs = Vec::new();
     for (act, kv_f16) in [(Act::LlamaCpu, true), (Act::F32, false), (Act::F32, true)] {
-        let r = Reference::new(&w, Opts { act, kv_f16 });
+        let r = Reference::new(&w, Opts { act, kv_f16, kv_q4: false });
         let mut st = State::new(&w);
         outs.push(
             r.forward(&mut st, ids, Logits::All, &mut Trace::off())

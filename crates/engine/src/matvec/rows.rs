@@ -14,12 +14,12 @@ pub struct Shapes {
     /// Rows per workgroup of `mvr_iq4_xs` and `mvr_q4_k` (`MVR_RPG` sets both, `MVR_RPG_IQ4` /
     /// `MVR_RPG_Q4K` one).
     pub mvr_rpg: [u32; 2],
-    /// `MVR_DEDUP=1`: one workgroup serves every window column that picked an expert
-    /// (`inc/expert_slots.glsl`; the kernels at `NCOL` = columns pick a row walk for one or two columns by
-    /// the hit count, `inc/mvr_*_walk.glsl`). Off by default: every column reads its eight experts itself,
-    /// the 1-column kernel on 8 · columns slots. The shared read is the same bits (`mv_cols`) but not
-    /// faster in the window: +0.1 … +0.2 ms at 3 columns, −0.04 … −0.08 at 4 (TODO K3; its first form,
-    /// which computed all NCOL columns in every workgroup, cost +0.43 / +0.57 ms, TODO K6).
+    /// One workgroup serves every window column that picked an expert (`inc/expert_slots.glsl`; the
+    /// kernels at `NCOL` = columns pick a row walk for one or two columns by the hit count,
+    /// `inc/mvr_*_walk.glsl`). The shared read is the same bits (`mv_cols`). It was off in the old
+    /// UD-IQ4_XS tuning (TODO K3: +0.1 … +0.2 ms at 3 columns); with Ora 3.5bpw, depth 3 and the
+    /// 16-row Q5_K shape it measures +0.4 … +0.9 % on the code workload. `MVR_DEDUP=0` restores the
+    /// old one-column-per-workgroup form.
     pub dedup: bool,
     /// Codebook lookup of `mvr_iq4_xs` (`MVR_LUT`, TODO K10): 0 = the constant array, which the compiler
     /// puts in memory (one vector memory load per weight), 1 = in workgroup-shared memory (default: 8.4 →
@@ -30,23 +30,19 @@ pub struct Shapes {
     /// `MVR_Q4B=0`: `mvr_q4_k` extracts each nibble before converting it instead of masking a word's four
     /// at once and converting bytes (TODO K10). The same bits.
     pub mvr_q4b: bool,
-    /// `MVD`: which dense shapes run on a rows-walking kernel — unset or `1` = both, `0` = none (the
-    /// skeleton, which sums in another order), else a list of types (`q5_k,q8_0`).
+    /// `MVD`: whether the Q5_K dense shapes run on a rows-walking kernel — unset or `1` = yes,
+    /// `0` = none (the skeleton, which sums in another order), else a list of types (`q5_k`).
     pub mvd_q5_k: bool,
-    pub mvd_q8_0: bool,
     /// Rows per workgroup of `mvd_q5_k` (`MVD_RPG`; the kernel keeps its partial sums of at most 32
-    /// iterations of 4 row streams).
+    /// iterations of 4 row streams). 16 is the measured Ora 3.5bpw default: 64 rows leave only two
+    /// workgroups per CU on the 12,288-row GDN projection, 16 fills the grid (+3.7 % decode on the
+    /// 31K code workload; the bits are unchanged).
     pub mvd_rpg: u32,
-    /// Rows per workgroup and threads per workgroup of `mvd_q8_0` (`MVD8_RPG`: 8, 16, 32 or 64, the
-    /// kernel keeps the wave sums of at most 64 rows; `MVD8_WG`: 128 or 256 = one or two row streams).
-    /// 16 rows give 128 workgroups for the 2048 rows of `ssm_out`; in the window 8 / 128, 16 / 128 and
-    /// 16 / 256 are within 0.4 % of each other, 8 / 256 is 1.4 % slower.
-    pub mvd8: (u32, u32),
     /// Wave size of every mat-vec pipeline (`MV_WAVE`: 32 or 64). The kernels reduce inside 32-lane
     /// halves either way.
     pub wave: u32,
-    /// Wave size of `mvd_q5_k` (`MVD_WAVE`) and `mvd_q8_0` (`MVD8_WAVE`) where it is not [`Shapes::wave`].
-    pub mvd_wave: [Option<u32>; 2],
+    /// Wave size of `mvd_q5_k` (`MVD_WAVE`) where it is not [`Shapes::wave`].
+    pub mvd_wave: Option<u32>,
     /// `MV_WG`: threads per workgroup of the skeleton (64, 128 or 256) instead of its rule.
     pub wg: Option<u32>,
     /// `MV_RULES`: skeleton shapes for single matrices, `type/K/rows=lanes x threads` separated by
@@ -135,15 +131,13 @@ impl Shapes {
     pub const DEFAULT: Shapes = Shapes {
         mvr: true,
         mvr_rpg: [32, 64],
-        dedup: false,
+        dedup: true,
         mvr_lut: 1,
         mvr_q4b: true,
         mvd_q5_k: true,
-        mvd_q8_0: true,
-        mvd_rpg: 64,
-        mvd8: (16, 256),
+        mvd_rpg: 16,
         wave: 32,
-        mvd_wave: [None; 2],
+        mvd_wave: None,
         wg: None,
         rules: [None; 8],
         narrow: NARROW,
@@ -171,14 +165,9 @@ impl Shapes {
                 mvr_lut: env_u32("MVR_LUT").unwrap_or(d.mvr_lut),
                 mvr_q4b: std::env::var("MVR_Q4B").map_or(d.mvr_q4b, |v| v != "0"),
                 mvd_q5_k: mvd_on("q5_k"),
-                mvd_q8_0: mvd_on("q8_0"),
                 mvd_rpg: env_u32("MVD_RPG").unwrap_or(d.mvd_rpg),
-                mvd8: (
-                    env_u32("MVD8_RPG").unwrap_or(d.mvd8.0),
-                    env_u32("MVD8_WG").unwrap_or(d.mvd8.1),
-                ),
                 wave: env_u32("MV_WAVE").unwrap_or(d.wave),
-                mvd_wave: [env_u32("MVD_WAVE"), env_u32("MVD8_WAVE")],
+                mvd_wave: env_u32("MVD_WAVE"),
                 wg: env_u32("MV_WG"),
                 rules: parse_rules(&std::env::var("MV_RULES").unwrap_or_default()),
                 narrow: std::env::var("MV_NARROW").map_or(d.narrow, |v| parse_rules(&v)),
@@ -209,16 +198,10 @@ impl Shapes {
             "MVD_RPG {}",
             s.mvd_rpg
         );
-        assert!(
-            matches!(s.mvd8.0, 8 | 16 | 32 | 64),
-            "MVD8_RPG {}",
-            s.mvd8.0
-        );
-        assert!(matches!(s.mvd8.1, 128 | 256), "MVD8_WG {}", s.mvd8.1);
         assert!(matches!(s.wave, 32 | 64), "MV_WAVE {}", s.wave);
         assert!(
-            s.mvd_wave.iter().all(|w| matches!(w, None | Some(32 | 64))),
-            "MVD_WAVE / MVD8_WAVE {:?}",
+            matches!(s.mvd_wave, None | Some(32 | 64)),
+            "MVD_WAVE {:?}",
             s.mvd_wave
         );
         assert!(
@@ -278,14 +261,7 @@ impl Shapes {
                 spv: kernels::MVD_Q5_K,
                 rpg: self.mvd_rpg,
                 wg: 0,
-                wave: self.mvd_wave[0].unwrap_or(self.wave),
-            }),
-            (GgmlType::Q8_0, 4096) if rows >= 64 && self.mvd_q8_0 => Some(DenseRows {
-                name: "mvd_q8_0",
-                spv: kernels::MVD_Q8_0,
-                rpg: self.mvd8.0,
-                wg: self.mvd8.1,
-                wave: self.mvd_wave[1].unwrap_or(self.wave),
+                wave: self.mvd_wave.unwrap_or(self.wave),
             }),
             _ => None,
         }

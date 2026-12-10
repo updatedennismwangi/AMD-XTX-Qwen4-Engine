@@ -18,11 +18,33 @@ struct ChatSink {
     app: Arc<App>,
     text: TextStream,
     tx: UnboundedSender<Msg>,
+    /// Diagnostic response accumulation (`AMD_ENGINE_API_LOG`).
+    log_reasoning: String,
+    log_content: String,
+    log_calls: Vec<Value>,
+}
+
+impl ChatSink {
+    fn log_delta(&mut self, d: &Delta) {
+        self.log_reasoning.push_str(&d.reasoning);
+        self.log_content.push_str(&d.content);
+        for c in &d.tool_calls {
+            self.log_calls
+                .push(json!({"name": c.name, "arguments": c.arguments}));
+        }
+        for c in &d.call_parts {
+            self.log_calls.push(match c {
+                crate::text::CallPart::Start(name) => json!({"name": name, "arguments": ""}),
+                crate::text::CallPart::Args(args) => json!({"arguments": args}),
+            });
+        }
+    }
 }
 
 impl Sink for ChatSink {
     fn tokens(&mut self, toks: &[u32]) -> bool {
         let d = self.text.push(&self.app.bytes(toks));
+        self.log_delta(&d);
         if !d.is_empty() && self.tx.send(Msg::Delta(d)).is_err() {
             return false;
         }
@@ -48,17 +70,38 @@ impl Sink for ChatSink {
                 m.accepted
                     .fetch_add(stats.draft_n_accepted as u64, Ordering::Relaxed);
                 let d = self.text.finish();
+                self.log_delta(&d);
                 if !d.is_empty() {
                     let _ = self.tx.send(Msg::Delta(d));
                 }
+                let calls = self.text.tool_calls() > 0;
+                let stopped = self.text.stopped();
+                if let Some(log) = &self.app.api_log {
+                    log.done(
+                        None,
+                        &self.log_reasoning,
+                        &self.log_content,
+                        &Value::Array(self.log_calls),
+                        Some(&finish_reason(&stats, stopped, calls)),
+                    );
+                }
                 let _ = self.tx.send(Msg::Done {
                     stats,
-                    stopped: self.text.stopped(),
-                    calls: self.text.tool_calls() > 0,
+                    stopped,
+                    calls,
                 });
             }
             Err(f) => {
                 m.failures.fetch_add(1, Ordering::Relaxed);
+                if let Some(log) = &self.app.api_log {
+                    log.done(
+                        Some(&format!("{f:?}")),
+                        &self.log_reasoning,
+                        &self.log_content,
+                        &Value::Array(self.log_calls),
+                        None,
+                    );
+                }
                 let _ = self.tx.send(Msg::Failed(f));
             }
         }
@@ -75,9 +118,22 @@ impl Drop for CancelOnDrop {
 }
 
 pub(super) async fn chat(State(app): State<Arc<App>>, body: Bytes) -> Response {
-    match chat_inner(app, body).await {
+    if let Some(log) = &app.api_log {
+        log.request(&body);
+    }
+    match chat_inner(app.clone(), body).await {
         Ok(r) => r,
-        Err(e) => e.into_response(),
+        Err(e) => {
+            if let Some(log) = &app.api_log {
+                log.line(&json!({
+                    "ts": now(),
+                    "event": "error",
+                    "status": e.status.as_u16(),
+                    "error": e.body(),
+                }));
+            }
+            e.into_response()
+        }
     }
 }
 
@@ -136,6 +192,9 @@ async fn chat_inner(app: Arc<App>, body: Bytes) -> Result<Response, ApiError> {
             app: app.clone(),
             text,
             tx,
+            log_reasoning: String::new(),
+            log_content: String::new(),
+            log_calls: Vec::new(),
         }),
         cancel,
     };

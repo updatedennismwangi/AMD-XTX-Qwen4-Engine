@@ -34,6 +34,8 @@ pub struct Opts {
     pub act: Act,
     /// Round cached K, V and indexer keys to fp16 (llama.cpp's default cache type).
     pub kv_f16: bool,
+    /// Cache K and V as the engine's Q4_0 cells (indexer keys stay f16). Takes precedence over `kv_f16`.
+    pub kv_q4: bool,
 }
 
 impl Default for Opts {
@@ -41,6 +43,7 @@ impl Default for Opts {
         Opts {
             act: Act::F32,
             kv_f16: false,
+            kv_q4: false,
         }
     }
 }
@@ -227,7 +230,18 @@ impl<'w> Reference<'w> {
     }
 
     fn kv_round(&self, x: &mut [f32]) {
-        if self.opts.kv_f16 {
+        if self.opts.kv_q4 {
+            ops::round_q4_0(x);
+        } else if self.opts.kv_f16 {
+            for v in x {
+                *v = ops::round_f16(*v);
+            }
+        }
+    }
+
+    /// Indexer keys and pooled keys: the engine keeps these in f16 in every cache format.
+    fn kv_round_idx(&self, x: &mut [f32]) {
+        if self.opts.kv_q4 || self.opts.kv_f16 {
             for v in x {
                 *v = ops::round_f16(*v);
             }

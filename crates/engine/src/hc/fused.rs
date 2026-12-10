@@ -73,19 +73,19 @@ pub struct Combine {
 pub struct HcFused {
     /// Pipelines, created on first use.
     kernels: std::cell::RefCell<Vec<(FusedKey, Kernel)>>,
-    /// Kernel variant and shape of the Q8_0 part A / Q6_K part B ([`HcShape::from_env`]).
+    /// Kernel variant and shape of the parts A/B ([`HcShape::from_env`]).
     pub shape: HcShape,
 }
 
 /// Pipeline key of the fused mixer: (part A?, weight type, columns, shape).
 type FusedKey = (bool, GgmlType, u32, HcShape);
 
-/// Which form of `hc_down_q8_0` / `hc_up_q6_k` runs, and its rows per workgroup (TODO K5). Both forms give
-/// the same bits (`--test hc hc_xp_same_bits`); only the time differs.
+/// Which form of `hc_down_q8_0` runs, and its rows per workgroup (TODO K5). Both forms give the same
+/// bits (`--test hc hc_xp_same_bits`); only the time differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HcShape {
-    /// `HC_XP=1`: the first forms (`kernels/xp_hc_down_q8_0.comp`, `xp_hc_up_q6_k.comp`), which wait for
-    /// one memory round trip after another; `down_g` row groups for part A.
+    /// `HC_XP=1`: the first form of part A (`kernels/xp_hc_down_q8_0.comp`), which waits for one memory
+    /// round trip after another; `down_g` row groups for part A.
     pub xp: bool,
     /// `HC_DOWN_RPG`: rows per workgroup of the new part A (1 … 8; 4 = 65 workgroups for 260 rows, picked
     /// in TODO K5: 6 rows were 43–128 µs per window slower, 3 rows slower at one column, 7 and 8 spill at
@@ -154,11 +154,11 @@ impl HcFused {
             kernels: std::cell::RefCell::new(Vec::new()),
             shape: HcShape::from_env(),
         };
-        // the single-column pipelines of every type up front (the decode step uses them all)
-        for ty in [GgmlType::Q8_0, GgmlType::Q5_K] {
+        // the single-column pipelines this model uses up front: Q8_0 trunk, Q4_K MTP, BF16 output
+        for ty in [GgmlType::Q8_0, GgmlType::Q4_K, GgmlType::BF16] {
             hf.kernel(gpu, true, ty, 1)?;
         }
-        for ty in [GgmlType::Q6_K, GgmlType::Q8_0, GgmlType::Q5_K] {
+        for ty in [GgmlType::Q8_0, GgmlType::Q4_K, GgmlType::BF16] {
             hf.kernel(gpu, false, ty, 1)?;
         }
         Ok(hf)
@@ -176,11 +176,11 @@ impl HcFused {
         let (name, spv, k): (&'static str, &[u8], u64) = match (a, ty) {
             (true, GgmlType::Q8_0) if sh.xp => ("xp_hc_down_q8_0", kernels::XP_HC_DOWN_Q8_0, 512),
             (true, GgmlType::Q8_0) => ("hc_down_q8_0", kernels::HC_DOWN_Q8_0, 512),
-            (true, GgmlType::Q5_K) => ("hc_down_q5_k", kernels::HC_DOWN_Q5_K, 512),
-            (false, GgmlType::Q6_K) if sh.xp => ("xp_hc_up_q6_k", kernels::XP_HC_UP_Q6_K, 256),
-            (false, GgmlType::Q6_K) => ("hc_up_q6_k", kernels::HC_UP_Q6_K, 256),
+            (true, GgmlType::Q4_K) => ("hc_down_q4_k", kernels::HC_DOWN_Q4_K, 512),
+            (true, GgmlType::BF16) => ("hc_down_bf16", kernels::HC_DOWN_BF16, 512),
             (false, GgmlType::Q8_0) => ("hc_up_q8_0", kernels::HC_UP_Q8_0, 256),
-            (false, GgmlType::Q5_K) => ("hc_up_q5_k", kernels::HC_UP_Q5_K, 256),
+            (false, GgmlType::Q4_K) => ("hc_up_q4_k", kernels::HC_UP_Q4_K, 256),
+            (false, GgmlType::BF16) => ("hc_up_bf16", kernels::HC_UP_BF16, 256),
             _ => panic!("fused mixer: no kernel for {ty} (part A: {a})"),
         };
         let lpr = if a {
@@ -326,16 +326,8 @@ impl HcFused {
         assert!(res_out != res_in && (comb.is_none() || inj_out != inj));
         r.dispatch(
             kern,
-            // hc_up_q6_k.comp takes 16 positions per workgroup, inc/hc_up.glsl UP_POS
-            [
-                2048 / if w.up_ty == GgmlType::Q6_K {
-                    16
-                } else {
-                    UP_POS
-                },
-                1,
-                1,
-            ],
+            // inc/hc_up.glsl UP_POS positions per workgroup
+            [2048 / UP_POS, 1, 1],
             &UpArgs {
                 fin: s.fin,
                 w: w.up,

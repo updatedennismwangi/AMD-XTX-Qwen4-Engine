@@ -1,6 +1,6 @@
 [package]
 name = "quant"
-description = "Dequantisers for the ggml types used by Qwen4-35B-A3B UD-IQ4_XS (bit-exact with ggml's reference code)"
+description = "Dequantisers for the ggml types used by Qwen4-35B-A3B Ora 3.5bpw (bit-exact with ggml's reference code)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

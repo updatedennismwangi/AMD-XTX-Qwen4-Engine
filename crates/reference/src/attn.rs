@@ -74,7 +74,7 @@ impl Reference<'_> {
         // indexer keys: raw keys cached, complete blocks pooled
         let mut kraw = self.mm(&a.idx_k, x); // T × 128
         tr.put_l("indexer_k_raw", il, &kraw);
-        self.kv_round(&mut kraw);
+        self.kv_round_idx(&mut kraw);
         cache.idx_raw.extend_from_slice(&kraw);
         let ikn = vecf(w, &a.idx_k_norm);
         let n_tok = pos0 + t_n;
@@ -92,7 +92,7 @@ impl Reference<'_> {
             // roped at the block's first member
             rope_apply(&mut p, &mrope_cache(pos[b * ratio], c.rope_dims, base));
             new_pooled.extend_from_slice(&p);
-            self.kv_round(&mut p);
+            self.kv_round_idx(&mut p);
             cache.idx_pooled.extend_from_slice(&p);
         }
         tr.put_l("indexer_pool_k_new", il, &new_pooled);

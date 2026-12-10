@@ -17,9 +17,14 @@ struct TypeTraits {
 
 #[test]
 fn every_tensor_type_bit_exact() {
-    let home = env!("HOME");
-    let lib_path = Path::new(home).join("llama.cpp-qwen4/build-ref/bin/libggml-base.so");
-    let model_path = Path::new(home).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let lib_path = std::env::var_os("VS_GGML_LIB").map_or_else(
+        || Path::new(env!("HOME")).join("llama.cpp-qwen4/build-ref/bin/libggml-base.so"),
+        Into::into,
+    );
+    let model_path = std::env::var_os("VS_GGML_MODEL").map_or_else(
+        || Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf"),
+        Into::into,
+    );
     if !lib_path.exists() || !model_path.exists() {
         return eprintln!("reference library or model absent, skipped");
     }
@@ -68,7 +73,8 @@ fn every_tensor_type_bit_exact() {
         eprintln!("{ty}: {nt} tensors, {ne} values bit-exact");
     }
     for ty in [
-        "F32", "F16", "BF16", "Q8_0", "Q4_K", "Q5_K", "Q6_K", "IQ4_XS", "IQ4_NL",
+        "F32", "BF16", "Q8_0", "Q4_K", "Q5_K", "Q6_K", "IQ2_XS", "IQ2_S", "IQ3_XXS", "IQ3_S", "IQ4_XS",
+        "IQ4_NL",
     ] {
         assert!(per_type.contains_key(ty), "type {ty} not covered");
     }

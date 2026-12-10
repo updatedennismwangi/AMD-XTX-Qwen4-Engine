@@ -156,7 +156,7 @@ fn run_case(c: &Ctx, dec: &mut Decoder, name: &str, ids: &[u32], n_gen: usize, t
 }
 
 fn setup() -> (model::Weights, tokenizer::Tokenizer, template::ChatTemplate) {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let tpl = template::ChatTemplate::from_gguf(&w.model).unwrap();
@@ -164,12 +164,27 @@ fn setup() -> (model::Weights, tokenizer::Tokenizer, template::ChatTemplate) {
 }
 
 fn prompt_file(f: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("HOME")).join("Tiel/prompts").join(f)).unwrap()
+    match f {
+        "reason.txt" => "A train leaves at 9:00 at 60 km/h and another at 9:30 at 80 km/h on the same \
+route. When and where does the second catch the first? Explain the steps carefully."
+            .into(),
+        "copy.txt" => "Copy the following text exactly, without adding anything:\n\
+The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. \
+How vexingly quick daft zebras jump!"
+            .into(),
+        "long.txt" => {
+            let para = "Telecommunications evolved from the electric telegraph through telephony, radio, \
+coaxial cable, microwave relay, satellites, and optical fiber, each generation reshaping how \
+societies exchange information and how networks are engineered for capacity, latency, and resilience. ";
+            para.repeat(120)
+        }
+        other => panic!("no generated prompt for {other}"),
+    }
 }
 
 const ORACLE: Opts = Opts {
     act: Act::F32,
-    kv_f16: true,
+    kv_f16: false, kv_q4: true,
 };
 
 #[test]
@@ -266,7 +281,7 @@ fn greedy_long_context() {
 #[test]
 #[ignore = "needs the GPU"]
 fn drift() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let ids = tok.encode(
@@ -277,7 +292,7 @@ fn drift() {
     let mut tr = Trace::all();
     let opts = Opts {
         act: Act::F32,
-        kv_f16: true,
+        kv_f16: false, kv_q4: true,
     };
     let out = Reference::new(&w, opts).forward(&mut State::new(&w), &ids, Logits::All, &mut tr);
     let h = tr.map.get("h_nextn#0").unwrap();
@@ -408,6 +423,7 @@ fn oracle_sensitivity() {
             Opts {
                 act: Act::F32,
                 kv_f16,
+                kv_q4: false,
             },
         );
         let mut st = State::new(&w);

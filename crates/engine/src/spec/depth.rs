@@ -20,8 +20,10 @@ pub enum Depth {
 }
 
 impl Depth {
-    /// The serving default (B7: best on every workload at today's costs).
-    pub const SERVING: Depth = Depth::Margins([0.5, 1.0]);
+    /// The serving default for the Ora 3.5bpw build: three drafts with the third gated at a top-2
+    /// margin of 2.5. On the 31K code workload it commits 3.03 tokens per round in 11.5 ms; depth 2
+    /// commits 2.52 in 10.1 ms. The third draft costs its verify only when the gate opens.
+    pub const SERVING: Depth = Depth::Margins3([0.5, 1.0, 2.5]);
     /// What runs when a policy cannot be used: two drafts, both verified.
     pub const FALLBACK: Depth = Depth::Fixed(2);
 
@@ -92,7 +94,7 @@ mod tests {
     #[test]
     fn policies() {
         assert_eq!(Depth::fixed(0), Depth::Off);
-        assert_eq!(Depth::from_parts(2, Some(&[0.5, 1.0])), Depth::SERVING);
+        assert_eq!(Depth::from_parts(3, Some(&[0.5, 1.0, 2.5])), Depth::SERVING);
         assert_eq!(Depth::from_parts(3, Some(&[0.5, 1.0])), Depth::Fixed(3));
         assert_eq!(
             Depth::from_parts(3, Some(&[0.5, 1.0, 2.0])),
@@ -102,18 +104,19 @@ mod tests {
         assert_eq!(Depth::from_parts(0, Some(&[0.5, 1.0])), Depth::Off);
         assert_eq!(
             [Depth::Off, Depth::Fixed(3), Depth::SERVING].map(Depth::drafts),
-            [0, 3, 2]
+            [0, 3, 3]
         );
         let m = Depth::SERVING;
-        // both margins reached: two; either one short: one
-        assert_eq!(m.verify(&[0.5, 1.0]), 2);
-        assert_eq!(m.verify(&[0.4, 9.0]), 1);
-        assert_eq!(m.verify(&[9.0, 0.9]), 1);
+        // all three margins reached: three; one short cuts the round there
+        assert_eq!(m.verify(&[0.5, 1.0, 2.5]), 3);
+        assert_eq!(m.verify(&[0.5, 1.0, 2.4]), 2);
+        assert_eq!(m.verify(&[0.5, 0.9, 9.0]), 1);
+        assert_eq!(m.verify(&[0.4, 9.0, 9.0]), 1);
         // fewer drafts made (end of generation / context): all of them
         assert_eq!(m.verify(&[0.1]), 1);
         assert_eq!(m.verify(&[]), 0);
         assert_eq!(Depth::Fixed(3).verify(&[0.0, 0.0, 0.0]), 3);
-        assert_eq!(m.margins(), Some(vec![0.5, 1.0]));
+        assert_eq!(m.margins(), Some(vec![0.5, 1.0, 2.5]));
         assert_eq!(Depth::Fixed(2).margins(), None);
         // three stages: each needs all margins before it
         let m3 = Depth::Margins3([0.5, 1.0, 2.0]);
@@ -123,11 +126,5 @@ mod tests {
         assert_eq!(m3.verify(&[0.5, 0.9, 9.0]), 1);
         assert_eq!(m3.verify(&[0.4, 9.0, 9.0]), 1);
         assert_eq!(m3.verify(&[0.5, 1.0]), 2);
-        // the two-stage rule is the three-stage rule cut at two drafts
-        for a in [0.0f32, 0.5, 2.0] {
-            for b in [0.0f32, 1.0, 3.0] {
-                assert_eq!(m.verify(&[a, b]), m3.verify(&[a, b]));
-            }
-        }
     }
 }

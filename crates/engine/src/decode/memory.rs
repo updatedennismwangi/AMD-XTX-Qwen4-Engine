@@ -21,6 +21,8 @@ pub struct MemoryReport {
     pub park_per_token: u64,
     /// Checkpoints held (count; their bytes are the "checkpoints" rows).
     pub checkpoints: usize,
+    /// Checkpoint slots allowed for the current sequence.
+    pub ckpt_slots: usize,
     /// Regions of the prefill scratch, if it is allocated.
     pub prefill: Option<PrefillPlan>,
 }
@@ -92,8 +94,9 @@ impl MemoryReport {
         v.push(format!("  {:<20} {}", "usage (driver)", bud(|b| b.usage)));
         v.push(format!("  {:<20} {}", "free", bud(|b| b.free())));
         v.push(format!(
-            "  checkpoints held {}; park copies {:.1} KB per position + its checkpoints",
+            "  checkpoints held {} of {} slots; park copies {:.1} KB per position + its checkpoints",
             self.checkpoints,
+            self.ckpt_slots,
             self.park_per_token as f64 / 1e3
         ));
         if let Some(p) = &self.prefill {
@@ -181,6 +184,7 @@ impl<'g> Decoder<'g> {
             budget: HEAPS.map(|h| (h, self.gpu.budget(h).ok())),
             park_per_token: self.park_bytes_per_token(),
             checkpoints: self.slots.len(),
+            ckpt_slots: self.ckpt_slots(),
             prefill: self
                 .pf
                 .as_ref()

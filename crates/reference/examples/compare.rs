@@ -12,7 +12,7 @@ fn main() {
         } else {
             Act::F32
         },
-        kv_f16: a.iter().any(|x| x == "--kv-f16"),
+        kv_f16: a.iter().any(|x| x == "--kv-f16"), kv_q4: false,
     };
     let chunk = a
         .iter()
@@ -21,7 +21,7 @@ fn main() {
         .unwrap_or(toks.len());
     let mp = std::env::var("AMD_ENGINE_MODEL").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "{}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf",
             env!("HOME")
         )
     });

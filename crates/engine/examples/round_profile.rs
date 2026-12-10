@@ -125,15 +125,7 @@ fn main() {
 
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
-    let mut dec = Decoder::with_kv(
-        &g,
-        &dw,
-        ctx,
-        w.cfg.rms_eps,
-        w.cfg.rope_freq_base as f32,
-        false,
-        true,
-    )
+    let mut dec = Decoder::new(&g, &dw, ctx, w.cfg.rms_eps, w.cfg.rope_freq_base as f32, false)
     .unwrap();
     let sp = tok.special_ids();
     dec.set_shortlist(&engine::spec::draft_vocab(&sp, SHORTLIST - sp.len()), RING)

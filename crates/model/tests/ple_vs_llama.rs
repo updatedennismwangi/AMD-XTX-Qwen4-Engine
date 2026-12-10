@@ -7,7 +7,7 @@ use std::process::Command;
 fn ple_embd_matches_llama_debug() {
     let h = Path::new(env!("HOME"));
     let bin = h.join("llama.cpp-qwen4/build-ref/bin/llama-debug");
-    let mp = h.join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = h.join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     if !bin.exists() || !mp.exists() {
         return eprintln!("reference absent, skipped");
     }

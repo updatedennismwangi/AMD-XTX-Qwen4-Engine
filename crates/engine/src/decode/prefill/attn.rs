@@ -81,7 +81,7 @@ impl<'g> Decoder<'g> {
         let step = pf.pstep.addr;
         let rope_scale = self.rope_base.powf(-2.0 / 64.0);
         r.dispatch(
-            self.k.attn.prep_k(cache.q8),
+            self.k.attn.prep_k(),
             [23, nr, 1],
             &PrepArgs {
                 step,
@@ -156,14 +156,7 @@ impl<'g> Decoder<'g> {
             );
             r.barrier();
             assert_eq!(CHUNK, 64);
-            let sparse = if cache.q8 && !pf.attn_f32 {
-                match &pf.attn_q8_ring {
-                    Some(ring) if !self.k.attn.shallow() => ring,
-                    _ => &pf.attn_q8,
-                }
-            } else {
-                self.k.attn.sparse_k(cache.q8)
-            };
+            let sparse = self.k.attn.sparse_k();
             let slot = if cache.slots != 0 && !self.k.attn.shallow() {
                 cache.slot_args()
             } else {

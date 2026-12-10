@@ -105,15 +105,7 @@ fn main() {
 
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
-    let mut dec = Decoder::with_kv(
-        &g,
-        &dw,
-        CTX,
-        w.cfg.rms_eps,
-        w.cfg.rope_freq_base as f32,
-        false,
-        true,
-    )
+    let mut dec = Decoder::new(&g, &dw, CTX, w.cfg.rms_eps, w.cfg.rope_freq_base as f32, false)
     .unwrap();
     dec.prefill_alloc().unwrap();
     dec.enable_snapshots().unwrap();

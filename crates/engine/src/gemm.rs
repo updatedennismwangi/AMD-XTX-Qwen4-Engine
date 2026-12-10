@@ -208,6 +208,22 @@ impl Gemm {
                 GgmlType::IQ4_XS,
                 gpu.kernel("dq_iq4_xs", kernels::DQ_IQ4_XS, 32, &[])?,
             ),
+            (
+                GgmlType::IQ2_XS,
+                gpu.kernel("dq_iq2_xs", kernels::DQ_IQ2_XS, 32, &[])?,
+            ),
+            (
+                GgmlType::IQ2_S,
+                gpu.kernel("dq_iq2_s", kernels::DQ_IQ2_S, 32, &[])?,
+            ),
+            (
+                GgmlType::IQ3_XXS,
+                gpu.kernel("dq_iq3_xxs", kernels::DQ_IQ3_XXS, 32, &[])?,
+            ),
+            (
+                GgmlType::IQ3_S,
+                gpu.kernel("dq_iq3_s", kernels::DQ_IQ3_S, 32, &[])?,
+            ),
         ];
         Ok(Gemm {
             dq,

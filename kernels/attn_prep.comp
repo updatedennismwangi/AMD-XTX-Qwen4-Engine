@@ -38,33 +38,42 @@ layout(push_constant, scalar) uniform P {
 } p;
 #include "rope.glsl"
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-// 0: K/V cache in F16 [cell][2][256]; 1: Q8_0 [cell][2]{f16 d[8]; i8 q[256]} (TODO A8)
-layout(constant_id = 0) const uint KVQ8 = 0;
+// K/V cache: Q4_0 [cell][2]{f16 d[8]; u8 qs[128]} per kv head (144 B), cells 288 B.
 // Tiered cache (TODO T2): 0 = cell pos at kc / vc; otherwise kc / vc are rings of HOT cells (pos % HOT).
-layout(constant_id = 1) const uint HOT = 0;
+layout(constant_id = 0) const uint HOT = 0;
 // Sequences with images (TODO V6): 1 = the RoPE position of a cell is its (t, y, x) in p.mpos instead of
 // the cell index (which stays what the caches, the ring and the blocks count in). 0 = text: this kernel as
 // it was.
-layout(constant_id = 2) const uint MROPE = 0;
+layout(constant_id = 1) const uint MROPE = 0;
 void rope_at(uint cell) {
     if (MROPE != 0u) rope_table3(uvec3(p.mpos.v[4u * cell], p.mpos.v[4u * cell + 1u], p.mpos.v[4u * cell + 2u]), p.rope_scale);
     else rope_table(cell, p.rope_scale);
 }
-layout(buffer_reference, scalar, buffer_reference_align = 2) writeonly buffer Q8S { uint16_t v[]; };
-void put_q8(uint64_t cell, uint i, float x) {
-    float amax = subgroupMax(abs(x));
-    float d = amax / 127.0;
-    float id = d != 0.0 ? 1.0 / d : 0.0;
-    float x0 = x * id;
-    int q = int(sign(x0) * floor(abs(x0) + 0.5));
-    U8Buf(cell + 16ul).v[i] = uint8_t(q & 255);
-    if (subgroupElect()) Q8S(cell).v[i >> 5] = uint16_t(packFloat2x16(f16vec2(d, 0.0)) & 0xFFFFu);
-}
-
-layout(buffer_reference, scalar, buffer_reference_align = 2) volatile buffer F16Vol { float16_t v[]; };
-
 shared float red[8];
 shared float xs[256];
+
+layout(buffer_reference, scalar, buffer_reference_align = 2) writeonly buffer Q8S { uint16_t v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 2) volatile buffer F16Vol { float16_t v[]; };
+// ggml quantize_row_q4_0: d = ext / -8 with ext the signed extreme, q = clamp(x/d + 8.5, 0, 15);
+// the 32 values of a wave become one 16-byte block, low nibbles = dims 0..15, high = 16..31.
+void put_q4(uint64_t cell, uint i, float x) {
+    float hi = subgroupMax(x);
+    float lo = -subgroupMax(-x);
+    float ext = abs(hi) > abs(lo) ? hi : lo;
+    float d = ext / -8.0;
+    float id = d != 0.0 ? 1.0 / d : 0.0;
+    int q = int(clamp(x * id + 8.5, 0.0, 15.0));
+    xs[i] = float(q);
+    barrier();
+    uint b = i >> 5u, l = i & 31u;
+    if (l < 16u) {
+        uint qlo = uint(xs[32u * b + l]);
+        uint qhi = uint(xs[32u * b + l + 16u]);
+        U8Buf(cell + 16ul + 16ul * b).v[l] = uint8_t(qlo | (qhi << 4));
+    }
+    if (l == 0u) Q8S(cell).v[b] = uint16_t(packFloat2x16(f16vec2(d, 0.0)) & 0xFFFFu);
+    barrier();
+}
 
 float group_sum(float v) {
     v = subgroupAdd(v);
@@ -104,17 +113,9 @@ void main() {
         float y = norm_rope(p.kf.v[512u * col + 256u * j + i], p.kn.v[i], 256u, i);
         float v = p.vf.v[512u * col + 256u * j + i];
         uint wp = HOT != 0u ? pos % HOT : pos;
-        if (KVQ8 == 0u) {
-            uint o = (wp * 2u + j) * 256u + i;
-            p.kc.v[o] = float16_t(y);
-            p.vc.v[o] = float16_t(v);
-        } else {
-            // Q8_0 (ggml's quantize_row_q8_0, one block of 32 values = one wave): d = amax / 127,
-            // q = roundf(x / d), d stored as f16. Cell layout per kv head: f16 d[8] | i8 q[256] (272 B).
-            uint64_t cell = uint64_t(wp * 2u + j) * 272ul;
-            put_q8(uint64_t(p.kc) + cell, i, y);
-            put_q8(uint64_t(p.vc) + cell, i, v);
-        }
+        uint64_t cell = uint64_t(wp * 2u + j) * 144ul;
+        put_q4(uint64_t(p.kc) + cell, i, y);
+        put_q4(uint64_t(p.vc) + cell, i, v);
     } else if (g < 22u) {
         uint hh = g - 18u;
         rope_at(pos);

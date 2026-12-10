@@ -105,6 +105,25 @@ pub fn round_f16(x: f32) -> f32 {
     quant::f16_to_f32(f32_to_f16(x))
 }
 
+/// ggml q4_0 round trip per block of 32: d = signed_extreme / -8 (stored f16), q = clamp(x/d + 8.5, 0, 15),
+/// x' = (q - 8) · d16. This is the engine's Q4_0 K/V cell, value for value.
+pub fn round_q4_0(x: &mut [f32]) {
+    for b in x.chunks_mut(32) {
+        let ext = b
+            .iter()
+            .copied()
+            .max_by(|a, c| a.abs().total_cmp(&c.abs()))
+            .unwrap_or(0.0);
+        let d = ext / -8.0;
+        let id = if d != 0.0 { 1.0 / d } else { 0.0 };
+        let d16 = round_f16(d);
+        for v in b.iter_mut() {
+            let q = (*v * id + 8.5).clamp(0.0, 15.0) as i32;
+            *v = (q as f32 - 8.0) * d16;
+        }
+    }
+}
+
 /// The input vector(s) as the dot product of a weight of type `ty` sees them.
 pub fn round_act(act: Act, ty: GgmlType, x: &[f32]) -> Cow<'_, [f32]> {
     if act == Act::F32 {

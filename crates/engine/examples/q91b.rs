@@ -175,7 +175,7 @@ fn main() {
             (x.to_string(), y.to_string())
         })
         .collect();
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let tok = model::gguf::Model::open(&mp)
         .ok()
         .and_then(|m| tokenizer::Tokenizer::from_gguf(&m).ok());

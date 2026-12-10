@@ -17,7 +17,6 @@ use crate::attn::{CHUNK, N_CHUNKS, PrepArgs, ScoreArgs, SparseArgs, TOP_BLOCKS};
 use crate::gdn::{GdnState, NormArgs as GnormArgs};
 use crate::gemm::{self, Gemm};
 use crate::moe::{CombineArgs as MoeCombineArgs, FF, N_USED, RouteArgs, SwigluArgs};
-use crate::ple::EmbedArgs;
 
 mod run;
 
@@ -343,10 +342,10 @@ pub(super) struct Prefill {
     /// waves per workgroup, token tiles and element tiles per wave, grid x along the elements:
     /// `PF_HC_FUSE=WG.TN.TI.XI` (`WG.TN` = TI 1, XI 0), single f16 only; `None` = the two kernels.
     upmix: Option<(Kernel, [u32; 4])>,
-    /// Gate + up + SwiGLU of the routed experts in one kernel (`gemm_expgu_iq4_xs.comp`, TODO F13):
-    /// the default with single f16 where gate and up are IQ4_XS; `None` (`PF_EXP_GU=0`, split, exact
-    /// mode) = two products and `swiglu_pack16`.
-    exp_gu: Option<Kernel>,
+    /// Gate + up + SwiGLU of the routed experts in one kernel (`gemm_expgu_iq*.comp`, TODO F13):
+    /// the default with single f16 where gate and up share an IQ2/IQ3 type; `PF_EXP_GU=0`, split or
+    /// exact mode = two products and `swiglu_pack16`. Keyed by the weight type shared by gate and up.
+    exp_gu: Vec<(GgmlType, Kernel)>,
     comb: Kernel,
     conv: Kernel,
     delta: Kernel,
@@ -355,13 +354,6 @@ pub(super) struct Prefill {
     mtp_in_batch: Option<Kernel>,
     sort: Kernel,
     gather: Kernel,
-    /// Sparse attention on the WMMA path for the Q8_0 cache (`pf_attn_q8.comp`).
-    attn_q8: Kernel,
-    /// Its form for a tiered cache (`HOT` = the ring), used unless the chunk is shallow (TODO T3).
-    attn_q8_ring: Option<Kernel>,
-    /// Not `PF_ATTN_WMMA=1` (or exact mode): the step's `attn_sparse`. The WMMA kernel matches it to 2.5e-7
-    /// but is no faster yet (37.8 vs 39 ms per chunk, TODO 7.7), so it is opt-in.
-    attn_f32: bool,
     /// The indexer scores of a round as one WMMA product (`pf_attn_score.comp`, TODO F6) with split
     /// queries (the default: the gates read the same as with `attn_score`) or single-f16 queries
     /// (`PF_ATTN_SCORE=f16`: misses `prefill_vs_steps`); `None` (`PF_ATTN_SCORE=0`, exact mode) = the
@@ -402,8 +394,6 @@ struct ExpInt {
     q4_k: Kernel,
     /// Sub-block sums for the min term (`pf_subsum.comp`).
     subsum: Kernel,
-    /// IQ4_XS (gate, up): table values with a scale per sub-block (`inc/gemm_exps.glsl`).
-    iq4_xs: Kernel,
     /// Dense Q5_K products: integer tiles with their scales (`dqi_q5_k.comp`) and the two-product GEMM
     /// (`gemm_f16i.comp`) for the wave tiles of [`DENSE_TILES`].
     dq5: Kernel,

@@ -1,0 +1,31 @@
+[Unit]
+Description=AMD-XTX-Qwen4 engine (Ora 3.5bpw, port 8080)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+# Example unit: replace "youruser" and the checkout/model paths before use.
+User=youruser
+Group=youruser
+WorkingDirectory=/home/youruser/AMD-XTX-Qwen4-Engine
+Environment=HOME=/home/youruser
+Environment=AMD_ENGINE_MODEL=/home/youruser/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf
+Environment=AMD_ENGINE_UI=/home/youruser/AMD-XTX-Qwen4-Engine/ui/dist
+Environment=PF_MAX_TOK=2048
+ExecStart=/home/youruser/AMD-XTX-Qwen4-Engine/target/release/amd-engine-server \
+    --host 0.0.0.0 --port 8080 --ctx 524288 \
+    --mmproj /home/youruser/fast-models/mmproj-BF16.gguf \
+    --image-min-tokens 1024 --image-max-tokens 2304
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+SyslogIdentifier=amd-engine
+# The 10.7 GiB n-gram table is pinned before the server starts serving.
+LimitMEMLOCK=infinity
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

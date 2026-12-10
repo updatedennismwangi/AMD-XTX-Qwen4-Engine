@@ -86,7 +86,7 @@ fn layers<'a>(dw: &'a DeviceWeights, pat: &str) -> Vec<&'a DeviceTensor> {
 #[ignore = "needs the GPU"]
 fn mv_shapes() {
     let mp = std::path::Path::new(env!("HOME"))
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let (dw, _) = load(&g, &m, 1 << 30).unwrap();
@@ -188,61 +188,30 @@ fn mv_shapes() {
 
     // 2. the rows-walking dense kernels: rows per workgroup (× threads) × wave size
     b.mv.dense_rows = true;
-    let dense: [(&str, &str, u64, u32); 3] = [
-        ("qkvz", "attn_qkv_gate.weight", 2048, 12288),
-        ("ssm_out", "ssm_out.weight", 4096, 2048),
-        ("attn_out", "attn_output.weight", 4096, 2048),
+    // The dense rows kernel this model has: the shared expert's gate projection (Q5_K, K = 2048).
+    let dense: [(&str, &str, u64, u32); 1] = [
+        ("shexp_gate", "ffn_gate_shexp.weight", 2048, 512),
     ];
     for (label, pat, k, rows) in dense {
         if !label.contains(&only) {
             continue;
         }
-        // `attn_qkv_gate` is the GDN projection in the 30 recurrent layers only
         let ts: Vec<_> = (layers(&dw, pat).into_iter())
-            .filter(|t| {
-                t.ty == if k == 2048 {
-                    gguf::GgmlType::Q5_K
-                } else {
-                    gguf::GgmlType::Q8_0
-                }
-            })
+            .filter(|t| t.ty == gguf::GgmlType::Q5_K)
             .filter(|t| t.dims[1] == rows as u64)
             .collect();
         for wave in [32u32, 64] {
-            let shapes: Vec<(u32, u32)> = if k == 2048 {
-                vec![(16, 0), (32, 0), (64, 0), (128, 0)]
-            } else {
-                vec![
-                    (8, 128),
-                    (16, 128),
-                    (32, 128),
-                    (8, 256),
-                    (16, 256),
-                    (32, 256),
-                    (64, 256),
-                ]
-            };
-            for (rpg, wg) in shapes {
-                b.mv.shapes = if k == 2048 {
-                    Shapes {
-                        wave,
-                        mvd_rpg: rpg,
-                        ..env
-                    }
-                } else {
-                    Shapes {
-                        wave,
-                        mvd8: (rpg, wg),
-                        ..env
-                    }
+            for rpg in [16u32, 32, 64, 128] {
+                b.mv.shapes = Shapes {
+                    wave,
+                    mvd_rpg: rpg,
+                    ..env
                 };
-                let d =
-                    b.mv.shapes
-                        .dense_rows_kernel(ts[0].ty, k, rows)
-                        .expect("MVD is off");
-                let wgs = if wg == 0 { "256".to_string() } else { s(wg) };
+                let d = b.mv.shapes
+                    .dense_rows_kernel(ts[0].ty, k, rows)
+                    .expect("MVD is off");
                 let (rs, ws) = (s(rpg), s(wave));
-                let f = |strides| [label, d.name, "-", &wgs, &rs, &ws, strides];
+                let f = |strides| [label, d.name, "-", "256", &rs, &ws, strides];
                 b.line(f("window"), b.dense(&ts, k, rows, false));
                 if b.mv.shapes == env {
                     b.line(f("far"), b.dense(&ts, k, rows, true));

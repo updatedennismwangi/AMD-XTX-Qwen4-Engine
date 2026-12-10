@@ -135,8 +135,7 @@ impl Prefill {
         Self::plan(ctx, t).1
     }
 
-    /// `hot`: the ring of a tiered K/V cache ([`AttnCache::spec_hot`]), 0 otherwise.
-    pub(in crate::decode) fn new(gpu: &Gpu, ctx: u32, hot: u32) -> Result<Prefill> {
+    pub(in crate::decode) fn new(gpu: &Gpu, ctx: u32) -> Result<Prefill> {
         let (mut a, plan) = Self::plan(ctx, pf_max());
         let bytes = plan.bytes();
         let (t, split) = (pf_max() as u64, split());
@@ -215,12 +214,33 @@ impl Prefill {
             }
         };
         // gate + up + SwiGLU of the routed experts in one kernel (TODO F13: +6 % cold prefill at 2,048-token
-        // chunks; h one f16 step off in 6e-5 of its values), single f16; `PF_EXP_GU=0` = the three kernels
-        let exp_gu = (!std::env::var("PF_EXP_GU").is_ok_and(|v| v == "0")
+        // chunks; h one f16 step off in 6e-5 of its values), single f16; `PF_EXP_GU=0` = the three kernels.
+        // One entry per weight type; used when gate and up of a layer share their type.
+        let exp_gu = if !std::env::var("PF_EXP_GU").is_ok_and(|v| v == "0")
             && !split
-            && !std::env::var("PF_EXACT").is_ok_and(|v| v == "1"))
-        .then(|| gpu.kernel("gemm_expgu_iq4_xs", kernels::GEMM_EXPGU_IQ4_XS, 32, &[]))
-        .transpose()?;
+            && !std::env::var("PF_EXACT").is_ok_and(|v| v == "1")
+        {
+            vec![
+                (
+                    GgmlType::IQ2_XS,
+                    gpu.kernel("gemm_expgu_iq2_xs", kernels::GEMM_EXPGU_IQ2_XS, 32, &[])?,
+                ),
+                (
+                    GgmlType::IQ2_S,
+                    gpu.kernel("gemm_expgu_iq2_s", kernels::GEMM_EXPGU_IQ2_S, 32, &[])?,
+                ),
+                (
+                    GgmlType::IQ3_XXS,
+                    gpu.kernel("gemm_expgu_iq3_xxs", kernels::GEMM_EXPGU_IQ3_XXS, 32, &[])?,
+                ),
+                (
+                    GgmlType::IQ3_S,
+                    gpu.kernel("gemm_expgu_iq3_s", kernels::GEMM_EXPGU_IQ3_S, 32, &[])?,
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
         Ok(Prefill {
             gemm,
             upmix,
@@ -238,12 +258,6 @@ impl Prefill {
                 .transpose()?,
             sort: k("pf_moe_sort", kernels::PF_MOE_SORT)?,
             gather: k("pf_moe_gather", kernels::PF_MOE_GATHER)?,
-            attn_q8: gpu.kernel("pf_attn_q8", kernels::PF_ATTN_Q8, 32, &[0, 0])?,
-            attn_q8_ring: (hot != 0)
-                .then(|| gpu.kernel("pf_attn_q8", kernels::PF_ATTN_Q8, 32, &[0, hot]))
-                .transpose()?,
-            attn_f32: !std::env::var("PF_ATTN_WMMA").is_ok_and(|v| v == "1")
-                || std::env::var("PF_EXACT").is_ok_and(|v| v == "1"),
             score_mm: match std::env::var("PF_ATTN_SCORE").as_deref() {
                 _ if std::env::var("PF_EXACT").is_ok_and(|v| v == "1") => None,
                 Ok("0") => None,
@@ -252,15 +266,6 @@ impl Prefill {
                 Ok(v) => panic!("PF_ATTN_SCORE = {v}"),
             },
             exp: vec![
-                (
-                    GgmlType::IQ4_XS,
-                    gpu.kernel(
-                        "gemm_exp_iq4_xs",
-                        kernels::GEMM_EXP_IQ4_XS,
-                        32,
-                        &[expert, exp_ahead, exp_wahead],
-                    )?,
-                ),
                 (
                     GgmlType::Q4_K,
                     gpu.kernel(
@@ -271,10 +276,37 @@ impl Prefill {
                     )?,
                 ),
                 (
-                    GgmlType::Q5_K,
+                    GgmlType::IQ2_XS,
                     gpu.kernel(
-                        "gemm_exp_q5_k",
-                        kernels::GEMM_EXP_Q5_K,
+                        "gemm_exp_iq2_xs",
+                        kernels::GEMM_EXP_IQ2_XS,
+                        32,
+                        &[expert, exp_ahead, exp_wahead],
+                    )?,
+                ),
+                (
+                    GgmlType::IQ2_S,
+                    gpu.kernel(
+                        "gemm_exp_iq2_s",
+                        kernels::GEMM_EXP_IQ2_S,
+                        32,
+                        &[expert, exp_ahead, exp_wahead],
+                    )?,
+                ),
+                (
+                    GgmlType::IQ3_XXS,
+                    gpu.kernel(
+                        "gemm_exp_iq3_xxs",
+                        kernels::GEMM_EXP_IQ3_XXS,
+                        32,
+                        &[expert, exp_ahead, exp_wahead],
+                    )?,
+                ),
+                (
+                    GgmlType::IQ3_S,
+                    gpu.kernel(
+                        "gemm_exp_iq3_s",
+                        kernels::GEMM_EXP_IQ3_S,
                         32,
                         &[expert, exp_ahead, exp_wahead],
                     )?,
@@ -282,10 +314,6 @@ impl Prefill {
             ],
             exp1: if split && (mixer::single_role("exp_gu") || mixer::single_role("exp_down")) {
                 vec![
-                    (
-                        GgmlType::IQ4_XS,
-                        gpu.kernel("gemm_exp_iq4_xs", kernels::GEMM_EXP_IQ4_XS, 32, &[0])?,
-                    ),
                     (
                         GgmlType::Q4_K,
                         gpu.kernel("gemm_exp_q4_k", kernels::GEMM_EXP_Q4_K, 32, &[0])?,
@@ -299,7 +327,6 @@ impl Prefill {
                     Ok(ExpInt {
                         q4_k: k("gemm_expi_q4_k", kernels::GEMM_EXPI_Q4_K)?,
                         subsum: k("pf_subsum", kernels::PF_SUBSUM)?,
-                        iq4_xs: k("gemm_exps_iq4_xs", kernels::GEMM_EXPS_IQ4_XS)?,
                         dq5: k("dqi_q5_k", kernels::DQI_Q5_K)?,
                         mul5: {
                             let m = |(tm, tn): (u32, u32)| {
@@ -338,14 +365,12 @@ impl Prefill {
             self.ple_conv,
             self.sort,
             self.gather,
-            self.attn_q8,
         ]
         .into_iter()
-        .chain(self.attn_q8_ring)
         {
             gpu.destroy_kernel(k);
         }
-        if let Some(k) = self.exp_gu {
+        for (_, k) in self.exp_gu {
             gpu.destroy_kernel(k);
         }
         if let Some((k, _)) = self.upmix {
@@ -358,7 +383,7 @@ impl Prefill {
             gpu.destroy_kernel(k);
         }
         if let Some(e) = self.exp_int {
-            for k in [e.q4_k, e.subsum, e.iq4_xs, e.dq5]
+            for k in [e.q4_k, e.subsum, e.dq5]
                 .into_iter()
                 .chain(e.mul5)
             {

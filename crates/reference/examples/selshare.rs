@@ -120,7 +120,7 @@ fn main() {
 
     let mp = std::env::var("AMD_ENGINE_MODEL").unwrap_or_else(|_| {
         format!(
-            "{}/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            "{}/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf",
             env!("HOME")
         )
     });

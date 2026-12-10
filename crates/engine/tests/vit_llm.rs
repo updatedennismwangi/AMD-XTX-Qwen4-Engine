@@ -23,7 +23,7 @@ fn root() -> PathBuf {
 }
 
 fn home(file: &str) -> String {
-    format!("{}/Downloads/{file}", std::env::var("HOME").unwrap())
+    format!("{}/fast-models/{file}", std::env::var("HOME").unwrap())
 }
 
 /// The oracle's sequence: layout, llama.cpp's image rows, its logits behind the last cell.
@@ -97,7 +97,6 @@ fn vision_decoder<'g>(
         w.cfg.rms_eps,
         w.cfg.rope_freq_base as f32,
         false,
-        false,
         CTX,
         vision,
     )
@@ -108,7 +107,7 @@ fn vision_decoder<'g>(
 #[ignore = "GPU"]
 fn image_prompt() {
     let (Ok(w), Ok(mm)) = (
-        model::Weights::open(home("Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")),
+        model::Weights::open(home("Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")),
         gguf::Model::open(home("Qwen4-35B-A3B-mmproj-BF16.gguf")),
     ) else {
         return eprintln!("model or mmproj absent, skipped");
@@ -131,7 +130,7 @@ fn image_prompt() {
         &w,
         Opts {
             act: Act::F32,
-            kv_f16: true,
+            kv_f16: false, kv_q4: true,
         },
     );
     let mut text_logits = None;
@@ -316,7 +315,7 @@ fn text_same_bits() {
     let Ok(b) = std::fs::read(text_file()) else {
         return eprintln!("no text logits from image_prompt, skipped");
     };
-    let w = model::Weights::open(home("Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")).unwrap();
+    let w = model::Weights::open(home("Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")).unwrap();
     let u = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
     let (nt, ng) = (u(0) as usize, u(4) as usize);
     let ids: Vec<u32> = (0..nt + ng).map(|i| u(8 + 4 * i)).collect();
@@ -435,7 +434,7 @@ fn clip(cfg: &vision::Config, name: &str, vocab: usize, upstream: bool) -> Optio
 #[ignore = "GPU"]
 fn video_prompt() {
     let (Ok(w), Ok(mm)) = (
-        model::Weights::open(home("Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")),
+        model::Weights::open(home("Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")),
         gguf::Model::open(home("Qwen4-35B-A3B-mmproj-BF16.gguf")),
     ) else {
         return eprintln!("model or mmproj absent, skipped");
@@ -474,7 +473,7 @@ fn video_prompt() {
                 next_pos: c.l.next,
                 images: &images,
             };
-            Reference::new(&w, Opts { act, kv_f16: true })
+            Reference::new(&w, Opts { act, kv_f16: false, kv_q4: true })
                 .forward_cells(&mut State::new(&w), &cells, Logits::Last, &mut Trace::off())
                 .logits
         };

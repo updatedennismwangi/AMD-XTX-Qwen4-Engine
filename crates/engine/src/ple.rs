@@ -66,7 +66,7 @@ pub const STORE_BYTES: u64 = 4 * 8192 * 4;
 /// Device addresses of the token embedding and the layer-1 PLE weights.
 #[derive(Clone, Copy, Debug)]
 pub struct PleW {
-    /// Q5_K [2048 × 248320].
+    /// BF16 [2048 × 248320].
     pub emb: u64,
     pub key_ty: GgmlType,
     /// 8192 × 2048
@@ -78,7 +78,7 @@ pub struct PleW {
     pub nk: u64,
     pub nq: u64,
     pub nc: u64,
-    /// f16 [8192 × 4]
+    /// BF16 [8192 × 4]
     pub conv: u64,
 }
 
@@ -96,13 +96,11 @@ impl PleW {
             t("blk.1.ple_value.weight"),
             t("blk.1.ple_conv1d.weight"),
         );
-        assert_eq!(
-            (te.ty, te.dims.clone()),
-            (GgmlType::Q5_K, vec![2048, 248_320])
-        );
-        assert_eq!(pk.dims, vec![2048, 8192]);
-        assert_eq!(pv.dims, vec![2048, 2048]);
-        assert_eq!((pc.ty, pc.dims.clone()), (GgmlType::F16, vec![4, 8192]));
+        assert_eq!(te.ty, GgmlType::BF16, "Ora token_embd is BF16");
+        assert_eq!(te.dims, vec![2048, 248_320]);
+        assert_eq!((pk.ty, pk.dims.clone()), (GgmlType::BF16, vec![2048, 8192]));
+        assert_eq!((pv.ty, pv.dims.clone()), (GgmlType::BF16, vec![2048, 2048]));
+        assert_eq!((pc.ty, pc.dims.clone()), (GgmlType::BF16, vec![4, 8192]));
         PleW {
             emb: te.addr,
             key_ty: pk.ty,

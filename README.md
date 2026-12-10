@@ -1,9 +1,22 @@
-# AMD-Engine
+# AMD-Engine — Ora 3.5bpw branch
 
 An inference engine for exactly one model on one GPU family:
-**Qwen4-35B-A3B** (Unsloth `UD-IQ4_XS` GGUF, arch `qwen4exp`) on the **Radeon RX 7900 XTX**; other
-RDNA3 cards are accepted but untested.
+**Qwen4-35B-A3B Ora 3.5bpw** (mixed IQ2/IQ3/Q4_K/Q5_K/Q6_K/Q8_0/BF16 GGUF, arch `qwen4exp`) on the
+**Radeon RX 7900 XTX**; other RDNA3 cards are accepted but untested.
 Rust host, hand-written Vulkan compute kernels (GLSL, RADV), an OpenAI-compatible server.
+
+This fork of [Maggus407/AMD-XTX-Qwen4-Engine](https://github.com/Maggus407/AMD-XTX-Qwen4-Engine)
+(MIT) is the Ora 3.5bpw serving configuration: the same engine, retargeted to the Ora GGUF, with
+Q4_0 K/V on the card, 524288 context by default, the PLE table pinned in host RAM, and the live
+console. Upstream is the place for the general engine and its other branches.
+
+This branch is specialized to that GGUF (default
+`~/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf`): the loader rejects any tensor type
+outside its mix, and the reference UD-IQ4_XS-only paths (Q5_K token embedding, F16 PLE conv, IQ4_XS /
+Q5_K expert kernels, Q5_K/Q6_K HC kernels, Q8_0 dense-rows) are removed. Vision stays (the Ora mmproj
+is supported). The benchmark table below is the upstream reference run; on the Ora gguf this branch
+measures 4.0–4.6K tok/s prefill at 32K tokens and up to ~267 tok/s on a 31K code-generation workload
+(MTP depth 3 with the third draft gated at top-2 margin 2.5; code-dependent draft acceptance).
 
 It exists because a single-purpose engine can be much faster than a general one. Measured on the
 development machine (131072 context, Q8_0 K/V cache, MTP speculation depth 2, 5-seed medians):
@@ -14,7 +27,9 @@ development machine (131072 context, Q8_0 K/V cache, MTP speculation depth 2, 5-
 | Prefill | about 2,200 tok/s | 3,600–3,850 tok/s on prompts of 1.3K to 128K tokens; 4,100–4,350 on prompts up to 20K with `PF_MAX_TOK=2048` (`--prefill split`, the more exact form: 2,500–2,750) |
 | Model load, warm / cold page cache | — | 1.5 s / 4.4 s |
 
-Context sizes: 65536, 131072, or 262144 (the last keeps older K/V history in host memory).
+The table above is the upstream UD-IQ4_XS reference; it used 65536 or 131072 context. This Ora branch
+accepts 65536, 131072, 262144, 393216 and 524288; the default is **524288**, with every Q4_0 K/V cell
+on the card (`KV_HOT=auto` restores the tiered host-history ring).
 
 Speed with a full context (one prompt of that length, then 512 generated tokens; 2 seeds each):
 
@@ -35,6 +50,50 @@ why the 64K prompt decodes faster than the short ones above. A 262144 server is 
 one while the conversation is short, and slower past about 120K tokens, where it starts reading old
 K/V history from host memory.
 
+The Ora serving decode is tuned for this model rather than the upstream UD-IQ4_XS numbers: `mvd_q5_k`
+uses 16 rows per workgroup (64 left most CUs idle on the 12,288-row GDN projection) and the routed
+window kernels share an expert between columns (`MVR_DEDUP=1`). Both are bit-identical shapes/forms and
+together add about 10 % decode on the 31K code workload. The 300 tok/s rows in the old table are the
+upstream UD-IQ4_XS model; Ora 3.5bpw has IQ2/IQ3 routed experts, which are more compute-bound, so its
+number is not expected to match that table.
+
+### Current Ora serving profile
+
+This is the checked-in operating point after the 2026-12-10 decode tuning:
+
+| Setting | Value |
+| --- | --- |
+| Context | `524288`, all-context Q4_0 K/V on the card |
+| Speculation | MTP depth **3**, gates `0.5 / 1.0 / 2.5`; the third draft is verified only when its top-2 margin reaches 2.5 |
+| Dense Q5_K GDN | `MVD_RPG=16` (was 64) |
+| Routed windows | `MVR_DEDUP=1` (shared row walk across window columns) |
+| Shortlist | 40,960 static tokens + 8,192-token ring |
+| GPU policy | LACT `auto`: 8–13 W idle, boosts under load; 339 W cap, 1250 MHz memory cap, 2615 MHz core cap |
+
+Measured through the server on the RX 7900 XTX, 512 generated tokens, temperature 1.0:
+
+| Workload | Prefill | Decode |
+| --- | ---: | ---: |
+| 31K Rust code generation | 4.66K tok/s | **263.8–267.4 tok/s** |
+| 635-token copy | — | **357.2 tok/s** |
+| 128K developer guide | 4.58K tok/s | 227.2 tok/s |
+| Same 128K prompt, MTP depth 2 | 4.58K tok/s | 228.5 tok/s (a wash) |
+
+The 31K code workload makes 3.03 tokens per round at depth 3 versus 2.52 at depth 2; at 128K the
+acceptance difference is inside run-to-run noise. The idle profile holds the model, vision tower and
+524K K/V cache in 19.27 GiB of VRAM and leaves 4.66 GiB free.
+
+The first request after a prefix-cache resume reports live prefill over the **newly decoded tokens only**,
+not the reused prefix. `timings.prompt_per_second` and the console therefore agree; `prompt_done` in the
+WebSocket snapshot remains the absolute prompt position for the progress bar.
+
+**Long-context retrieval** on this profile, checked 2026-12-10 with `tools/needle.py` (G1 / T4): 12 of
+12 needles found at 32K / 64K / 128K / 250K tokens with the passphrase at 90 / 50 / 10 % of a
+llama.cpp source haystack, and one request at **480,355 tokens** (92 % of the context) with the needle
+at 90 % depth — every answer the passphrase alone. Prefill on the uncached part stayed at
+4,123–4,534 tok/s over the whole range, decode at 228–292 tok/s (greedy, thinking on). Table, depths
+and caveats: [`bench/results/NEEDLE-20261210.md`](bench/results/NEEDLE-20261210.md).
+
 ## Status: read this first
 
 - **It has only ever run on one machine.** Nothing here was tested on another 7900 XTX, another
@@ -48,37 +107,54 @@ K/V history from host memory.
 - **It can reset your GPU.** One test (`spec_equals_plain`) reset the card several times when run
   next to a desktop session. A reset closes your compositor and everything in it. Save your work
   before the first runs.
-- The raw benchmark logs are not in this repository; the numbers are quoted in `TODO.md`.
+- The raw benchmark logs are not in this repository; the measured numbers are quoted in `TODO.md`,
+  and the 2026-12-10 needle run in full in `bench/results/NEEDLE-20261210.md`.
 
 ## What you need
 
 | Item | Requirement |
 | --- | --- |
-| GPU | Radeon RX 7900 XTX (24 GB); other RDNA3 cards (Navi31/32/33) are accepted but untested. About 21.7 GiB of VRAM must be free at 131072 context, so the desktop on the same card may hold at most roughly 2.4 GiB |
+| GPU | Radeon RX 7900 XTX (24 GB); other RDNA3 cards (Navi31/32/33) are accepted but untested. At the default 524288 context the engine holds about 19.3 GiB of VRAM with the vision tower (14.4 GiB weights, 3.4 GiB Q4_0 K/V, 0.6 GiB scratch/state), leaving about 4.6 GiB for the desktop and compute |
 | OS / driver | Linux with Mesa RADV. Developed on Arch Linux, kernel 7.3, Mesa 26.3.1. The driver must offer `VK_KHR_cooperative_matrix` |
-| Host RAM | Developed with 62 GiB. The engine keeps an 11.5 GB lookup table in RAM, and the 20.5 GB weight file sits in the page cache |
+| Host RAM | 30 GiB is enough: the 10.7 GiB lookup table is pinned; the active sequence keeps its K/V on the card, with no host K/V copy. Parked conversations use up to 8 GiB of host cache, and checkpoints add up to 3.1 GiB at 524288. The weight file is uploaded to VRAM, not kept in host RAM |
 | Build tools | Rust 1.99.1 through `rustup` (pinned in `rust-toolchain.toml`), `glslangValidator` (package `glslang`), the Vulkan loader |
-| Model | Both shards of `Qwen4-35B-A3B-UD-IQ4_XS` (`…-00001-of-00002.gguf`, 20.5 GB, and `…-00002-of-00002.gguf`, 11.5 GB) in the same directory |
+| Model | Both shards of `Qwen4-35B-A3B-Ora-3.5bpw` (`…-00001-of-00002.gguf`, 15 GB, and `…-00002-of-00002.gguf`, 11 GB) in the same directory, plus `mmproj-BF16.gguf` for vision |
 
 ## Build and run
 
 ```sh
-git clone https://github.com/Maggus407/AMD-XTX-Qwen4-Engine.git
+git clone https://github.com/updatedennismwangi/AMD-XTX-Qwen4-Engine.git
 cd AMD-XTX-Qwen4-Engine
 cargo build --release -p server -p cli
 
-# Path of the first shard. Default: ~/Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-export AMD_ENGINE_MODEL=/path/to/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+# Path of the first shard. Default: ~/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf
+export AMD_ENGINE_MODEL=/path/to/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf
 
 # No GPU needed: prints the model configuration if the files are readable.
 target/release/amd-engine info
 
-# The server. Nothing touches the GPU until the first chat request, which loads the model.
-target/release/amd-engine-server --port 8090 --ctx 131072
+# The server preloads the model, vision tower, K/V cache and PLE table at startup.
+target/release/amd-engine-server --host 0.0.0.0 --port 8080 --ctx 524288
 ```
 
+The management console is at `http://<host>:8080/admin`. It is a Vue 3 + TypeScript page served by
+the Rust process on the same port; live state arrives over `/admin/ws` at 2 Hz. To rebuild it:
+
 ```sh
-curl http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' -d '{
+cd ui
+npm install
+npm run build
+```
+
+For frontend development, `npm run dev` proxies `/admin/api`, `/admin/ws`, `/v1` and `/metrics` to
+`127.0.0.1:8080`. The built `ui/dist` is served by the Rust process; there is no second production
+server.
+
+See [`ui/README.md`](ui/README.md) for the console architecture, WebSocket schema, and a guide to
+adding metrics, actions and pages.
+
+```sh
+curl http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{
   "model": "amd-engine",
   "messages": [{"role": "user", "content": "Write a haiku about VRAM."}],
   "max_tokens": 200
@@ -86,17 +162,52 @@ curl http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/jso
 ```
 
 Endpoints: `/v1/chat/completions` (streaming and tool calls), `/v1/models`, `/tokenize`,
-`/apply-template`, `/metrics`. One request at a time. There is no authentication: keep it on
-`127.0.0.1`.
+`/apply-template`, `/metrics`, and the `/admin` console plus `/admin/ws` / `/admin/api/*`. One
+request at a time. There is no authentication. The default binds `0.0.0.0:8080`; use `--host
+127.0.0.1` for a local-only server, or restrict the admin paths at the firewall.
+
+### Run as a systemd service
+
+The development machine runs the server as `amd-engine.service` from
+[`deploy/amd-engine.service`](deploy/amd-engine.service). The unit runs as `update`, preloads the
+model at start, keeps it warm, restarts on failure, and pins the PLE table with
+`LimitMEMLOCK=infinity`. The paths in the unit are machine-specific; adjust them if the checkout or
+model files move.
+
+```sh
+sudo install -m 0644 deploy/amd-engine.service /etc/systemd/system/amd-engine.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now amd-engine.service
+
+systemctl status amd-engine.service
+sudo systemctl restart amd-engine.service   # after rebuilding the binary
+sudo systemctl stop amd-engine.service
+sudo systemctl start amd-engine.service
+journalctl -u amd-engine.service -f
+```
+
+`systemctl is-active` is true while the process is loading. The server reports `{"loaded":true}`
+only after the model, K/V cache, vision tower and PLE table are ready, which takes about 15–60 s on
+the development machine:
+
+```sh
+curl http://127.0.0.1:8080/health
+```
+
+The unit is enabled for boot. It does not rebuild the binary; run
+`cargo build --release -p server` and then restart the service after code changes.
 
 Useful server flags (all in the header of `crates/server/src/main.rs`):
 
 | Flag | Meaning |
 | --- | --- |
-| `--ctx 65536 \| 131072 \| 262144` | context size |
-| `--spec 0…3` | speculation depth with the model's own MTP block (default 2) |
+| `--ctx 65536 \| 131072 \| 262144 \| 393216 \| 524288` | context size, default **524288** (393216 and 524288 validated) |
+| `--spec 0…3` | speculation depth with the model's own MTP block (default 3; the third draft is verified only at margin 2.5) |
 | `--idle-unload SECONDS` | free the card after this long without a request |
 | `--mmproj FILE` | image input: `image_url` parts (data: URIs, base64) through the vision tower of FILE, 1024 tokens per image (`--image-min-tokens`, `--image-max-tokens`); its weights go on the card as far as more than `--vision-reserve` MiB (256) of VRAM stay free, the rest is streamed from host memory |
+
+`KV_HOT=auto` restores the tiered K/V ring (full history in host RAM); `KV_HOT=N` caps the ring at
+N cells. Without `KV_HOT`, the default keeps every K/V cell on the card.
 
 ### Before the first run
 
@@ -113,9 +224,17 @@ Useful server flags (all in the header of `crates/server/src/main.rs`):
    ```sh
    cargo test --release -p engine --test load -- --ignored --nocapture
    ```
-4. Optional: let the server lock its lookup table in RAM (`ulimit -l unlimited`, or
-   `LimitMEMLOCK=infinity` in a systemd unit). Without it the server prints "n-gram table not
-   locked" and still works.
+4. **Required:** before serving, the server reads the 10.7 GiB lookup table into RAM and `mlock`s it,
+   so no request faults a PLE row in from disk. The process needs an unlimited memlock limit:
+   ```sh
+   # systemd: LimitMEMLOCK=infinity
+   # or, as root, for the shell that starts the server:
+   sudo prlimit --memlock=unlimited --pid $$
+   ```
+   The default limit (8 MiB here) is not enough; startup fails with "cannot pin the n-gram table in
+   RAM". The server deliberately does not serve with an unpinned table. A cold start reads the
+   10.7 GiB table once (about 12 s on the development SSD), then pins it (about 2 s); startup waits
+   for both.
 
 ### Qwen Code
 
@@ -166,9 +285,9 @@ Steps:
    for the RADV device, free RAM, `glslangValidator`, `rustup`. Report what is missing and how to
    install it on this distribution.
 2. Clone the repository and build: `cargo build --release -p server -p cli`.
-3. Find the two model shards (Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf and
-   -00002-of-00002.gguf). If they are not on disk, ask me where to get them or where I put them;
-   do not download 32 GB without asking. Set AMD_ENGINE_MODEL to the first shard.
+3. Find the two model shards (Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf and
+   -00002-of-00002.gguf) and mmproj-BF16.gguf. If they are not on disk, ask me where to get them
+   or where I put them; do not download 32 GB without asking. Set AMD_ENGINE_MODEL to the first shard.
 4. Run `target/release/amd-engine info` (no GPU) and show me the output.
 5. The scripts in tools/ assume the card is card1. If it is a different cardN here, tell me, and
    use the right path in every command you run.
@@ -177,7 +296,7 @@ Steps:
 7. After my go-ahead, check the upload:
    `cargo test --release -p engine --test load -- --ignored --nocapture`
    It must end with "mismatches []".
-8. Start `target/release/amd-engine-server --port 8090 --ctx 131072` in the background, wait for
+8. Start `target/release/amd-engine-server --host 0.0.0.0 --port 8080 --ctx 524288` in the background, wait for
    it to listen, send one chat completion with curl, and show me the answer and the `timings`
    block (tokens per second). Check `journalctl -k` for amdgpu messages afterwards.
 9. Summarise: versions found, load time, decode speed, anything that differed from the README.

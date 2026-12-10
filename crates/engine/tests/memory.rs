@@ -28,8 +28,8 @@ fn gtt_used() -> u64 {
 }
 
 /// Per-sequence buffers of `research/05` §3–§5 for one configuration, as (name, bytes) on heap 0.
-fn plan(ctx: u32, q8: bool) -> Vec<(&'static str, u64)> {
-    let attn = AttnCache::bytes(ctx, q8);
+fn plan(ctx: u32) -> Vec<(&'static str, u64)> {
+    let attn = AttnCache::bytes(ctx);
     let attn_scratch: u64 = AttnScratch::bytes(ctx).iter().sum();
     vec![
         ("attention caches (10 trunk + MTP)", 11 * attn),
@@ -51,17 +51,16 @@ const CONFIGS: [(&str, u32, bool); 2] = [
 /// The plan of both configurations, without the GPU.
 #[test]
 fn plan_sizes() {
-    for (label, ctx, q8) in CONFIGS {
-        let items = plan(ctx, q8);
+    for (label, ctx, _q8) in CONFIGS {
+        let items = plan(ctx);
         let total: u64 = items.iter().map(|i| i.1).sum();
         println!("{label}: per-sequence buffers {:.3} GiB", gib(total));
         for (n, s) in &items {
             println!("  {n:<36} {:>8.1} MiB", *s as f64 / MIB as f64);
         }
-        // the serving cache: 544 B per K or V cell, f16 pooled keys
+        // the serving cache: 288 B per Q4_0 K or V cell, f16 pooled keys
         let c = ctx as u64;
-        let cell = if q8 { 544 } else { 1024 };
-        assert_eq!(items[0].1, 11 * (2 * c * cell + (c / 4) * 256 + 8 * 256));
+        assert_eq!(items[0].1, 11 * (2 * c * 288 + (c / 4) * 256 + 8 * 256));
         assert!(items[7].1 > 256 * MIB, "prefill scratch {}", items[7].1);
     }
 }
@@ -144,6 +143,7 @@ fn memory_report_lines() {
         ],
         park_per_token: 12_700,
         checkpoints: 1,
+        ckpt_slots: 24,
         prefill: Some(Decoder::prefill_plan(131072, 1024)),
     };
     assert_eq!(r.sum(Heap::Bar), 333 * MIB + (128 << 10));
@@ -192,7 +192,7 @@ fn footprint_one() {
     let Ok(cfg) = std::env::var("MEM_CONFIG") else {
         return;
     };
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let m = gguf::Model::open(&mp).unwrap();
     let g = Gpu::new().unwrap();
     let gtt0 = gtt_used();
@@ -212,8 +212,8 @@ fn footprint_one() {
     let ak = AttnKernels::new(&g).unwrap();
     let step = g.buffer(Heap::Bar, MIB).unwrap();
 
-    for (label, ctx, q8) in CONFIGS.into_iter().filter(|c| c.0.contains(cfg.as_str())) {
-        let items = plan(ctx, q8);
+    for (label, ctx, _q8) in CONFIGS.into_iter().filter(|c| c.0.contains(cfg.as_str())) {
+        let items = plan(ctx);
         let total: u64 = items.iter().map(|i| i.1).sum();
         // pack into ≤ 2 GiB arenas, then touch every byte
         let mut arenas: Vec<Arena> = Vec::new();
@@ -276,31 +276,38 @@ fn footprint_one() {
 /// pooled keys (inside the cache's size), the score scratch and the prefill scratch.
 #[test]
 fn tier_sizes() {
-    use engine::attn::{HOT_MIN, kv_hot};
+    use engine::attn::{HOT_MIN, kv_hot, kv_hot_tiered};
     assert!(std::env::var("KV_HOT").is_err(), "KV_HOT changes the plan");
-    let at131 = AttnCache::bytes(131072, true);
-    assert_eq!(kv_hot(65536, true), 65536);
-    assert_eq!(kv_hot(131072, true), 131072);
-    let base: u64 = plan(131072, true).iter().map(|r| r.1).sum();
+    let budget = engine::attn::KV_CARD_BUDGET;
+    // The default keeps every cell in VRAM; the ring is an explicit KV_HOT=auto/n fallback.
+    assert_eq!(kv_hot(65536), 65536);
+    assert_eq!(kv_hot(131072), 131072);
+    assert_eq!(kv_hot(262144), 262144);
+    assert_eq!(kv_hot(524288), 524288);
+    assert_eq!(engine::decode::checkpoint_slots(200000), 24);
+    assert_eq!(engine::decode::checkpoint_slots(262144), 32);
+    assert_eq!(engine::decode::checkpoint_slots(393216), 48);
+    assert_eq!(engine::decode::checkpoint_slots(524288), 48);
+    let base: u64 = plan(131072).iter().map(|r| r.1).sum();
     assert!(
         std::env::var("KV_SLOTS").is_err(),
         "KV_SLOTS changes the plan"
     );
-    // the slot cache of 4,096 blocks per cache (TODO T3) comes out of the ring: 17.3–18.0 MiB
-    for (ctx, hot) in [(262144u32, 106496u32), (524288, 90112), (1048576, 59392)] {
-        assert_eq!(kv_hot(ctx, true), hot, "ring at {ctx}");
-        assert!(hot >= HOT_MIN && hot % 1024 == 0);
+    // the slot cache of 4,096 blocks per cache (TODO T3) comes out of the ring
+    for ctx in [262144u32, 524288, 1048576] {
+        let hot = kv_hot_tiered(ctx);
+        assert!(hot < ctx && hot >= HOT_MIN && hot % 1024 == 0, "ring at {ctx}");
         let slots = engine::attn::kv_slots(ctx, hot);
-        assert_eq!(slots, 4096);
-        let card = AttnCache::bytes_hot(ctx, true, hot) + AttnCache::slot_bytes(ctx, true, slots);
+        assert_eq!(slots, 4096, "slots at {ctx}");
+        let card = AttnCache::bytes_hot(ctx, hot) + AttnCache::slot_bytes(ctx, slots);
         assert!(
-            card <= at131 && at131 - card < 2 * 4096 * 544,
+            card <= budget && budget - card < 2 * 4096 * 288,
             "cache at {ctx}: {card}"
         );
-        let host = AttnCache::host_bytes(ctx, true);
-        assert_eq!(host, 2 * ctx as u64 * 544);
+        let host = AttnCache::host_bytes(ctx);
+        assert_eq!(host, 2 * ctx as u64 * 288);
         assert!(host <= 2 << 30, "one host buffer per cache");
-        let mut rows = plan(ctx, true);
+        let mut rows = plan(ctx);
         rows[0].1 = 11 * card;
         let total: u64 = rows.iter().map(|r| r.1).sum();
         println!(

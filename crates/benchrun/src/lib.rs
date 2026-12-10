@@ -21,7 +21,7 @@ pub fn repo() -> PathBuf {
 /// The model's first shard (as every runner and the server default to it).
 pub fn default_model() -> PathBuf {
     Path::new(&std::env::var("HOME").unwrap_or_default())
-        .join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
+        .join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf")
 }
 
 /// `date +%Y%m%d-%H%M%S`, for result file names.

@@ -33,7 +33,7 @@ fn argmax(v: &[f32]) -> usize {
 #[test]
 #[ignore = "needs the GPU"]
 fn mtp_vs_reference() {
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let ids = tok.encode(
@@ -46,7 +46,7 @@ fn mtp_vs_reference() {
         &w,
         Opts {
             act: Act::F32,
-            kv_f16: true,
+            kv_f16: false, kv_q4: true,
         },
     );
     let out = r.forward(&mut State::new(&w), &ids, Logits::Last, &mut Trace::off());
@@ -122,7 +122,7 @@ fn cache_append_equals_full() {
     use engine::attn::AttnCache;
     use engine::sample::SampleParams;
     use engine::spec::{Config, Depth, generate};
-    let mp = Path::new(env!("HOME")).join("Downloads/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf");
+    let mp = Path::new(env!("HOME")).join("fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf");
     let w = model::Weights::open(&mp).unwrap();
     let tok = tokenizer::Tokenizer::from_gguf(&w.model).unwrap();
     let text =
@@ -179,8 +179,8 @@ fn cache_append_equals_full() {
         .unwrap();
         // the cells of every position the sequence reached, the pooled keys of its closed blocks, the ring
         let len = (ids.len() + out.tokens.len() - 1) as u64;
-        let c = AttnCache::plain(CTX, 0, dec.kv_q8);
-        let cell = AttnCache::cell_bytes(dec.kv_q8);
+        let c = AttnCache::plain(CTX, 0);
+        let cell = AttnCache::cell_bytes();
         let mut bytes = dec.cache_read(10, c.k(), (len * cell) as usize).unwrap();
         bytes.extend(dec.cache_read(10, c.v(), (len * cell) as usize).unwrap());
         bytes.extend(

@@ -233,21 +233,15 @@ impl<'g> Decoder<'g> {
             let k = pf.exp1.iter().find(|e| e.0 == m.ty).map(|e| &e.1);
             k.filter(|_| mixer::single_role(role))
         };
-        let scaled = |m: &crate::moe::Mat| {
-            pf.exp_int
-                .as_ref()
-                .filter(|_| {
-                    m.ty == GgmlType::IQ4_XS && !int2_off("gu") && !mixer::single_role("exp_gu")
-                })
-                .map(|e| &e.iq4_xs)
-        };
         // gate + up + SwiGLU in one kernel (TODO F13): the same tiles of h, no f32 gate / up
-        let gu = pf.exp_gu.as_ref().filter(|_| {
-            w.gate.ty == GgmlType::IQ4_XS
-                && w.up.ty == GgmlType::IQ4_XS
-                && w.gate.stride == w.up.stride
-                && exp_fuse(pf.exp_split)
-        });
+        let gu = pf
+            .exp_gu
+            .iter()
+            .find(|e| e.0 == w.gate.ty)
+            .map(|e| &e.1)
+            .filter(|_| {
+                w.gate.ty == w.up.ty && w.gate.stride == w.up.stride && exp_fuse(pf.exp_split)
+            });
         if let Some(k) = gu {
             r.dispatch(
                 k,
@@ -268,7 +262,7 @@ impl<'g> Decoder<'g> {
         } else {
             exp(
                 r,
-                scaled(&w.gate).or(one("exp_gu", &w.gate)).unwrap_or(kg),
+                one("exp_gu", &w.gate).unwrap_or(kg),
                 &w.gate,
                 2048,
                 FF,
@@ -278,7 +272,7 @@ impl<'g> Decoder<'g> {
             );
             exp(
                 r,
-                scaled(&w.up).or(one("exp_gu", &w.up)).unwrap_or(ku),
+                one("exp_gu", &w.up).unwrap_or(ku),
                 &w.up,
                 2048,
                 FF,

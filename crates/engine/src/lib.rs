@@ -1,4 +1,4 @@
-//! GPU decode engine for Qwen4-35B-A3B (`qwen4exp`, UD-IQ4_XS) on the RX 7900 XTX.
+//! GPU decode engine for Qwen4-35B-A3B (`qwen4exp`, Ora 3.5bpw) on the RX 7900 XTX.
 //!
 //! Kernel contract (TODO 4.4, details in `kernels/README.md`): every GPU kernel family has
 //! - a `#[repr(C)]` argument struct that mirrors the shader's push-constant block byte for byte

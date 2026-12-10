@@ -31,12 +31,40 @@ fn experts(m: &Model, name: &str) -> Result<Experts> {
     if t.dims.len() != 3 {
         return Err(Error(format!("{name}: expected 3-D")));
     }
+    // The expert kernels of this engine cover exactly these types (the Ora gguf's routed experts).
+    const EXPERT_TYPES: &[GgmlType] = &[
+        GgmlType::IQ2_XS,
+        GgmlType::IQ2_S,
+        GgmlType::IQ3_XXS,
+        GgmlType::IQ3_S,
+        GgmlType::Q4_K, // block 40 (MTP)
+    ];
+    if !EXPERT_TYPES.contains(&t.ty) {
+        return Err(Error(format!(
+            "{name}: expert type {} has no kernel in this build (Ora 3.5bpw only)",
+            t.ty
+        )));
+    }
     let (rows, n) = (t.dims[1], t.dims[2]);
     Ok(Experts {
         t,
         n_expert: n,
         rows_per_expert: rows,
     })
+}
+
+/// One tensor must have `ty`; the single-path kernels of this build assume it.
+fn expect(m: &Model, name: &str, ty: GgmlType) -> Result<()> {
+    let t = m
+        .tensor(name)
+        .ok_or_else(|| Error(format!("missing tensor {name}")))?;
+    if t.ty != ty {
+        return Err(Error(format!(
+            "{name}: {} but this build runs only the Ora 3.5bpw gguf ({ty})",
+            t.ty
+        )));
+    }
+    Ok(())
 }
 
 fn moe(m: &Model, il: usize) -> Result<Moe> {
@@ -119,7 +147,51 @@ fn layer(m: &Model, cfg: &Config, il: usize) -> Result<Layer> {
 impl Weights {
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Weights> {
         let model = Model::open(path)?;
+        // This build is specialized to the Ora 3.5bpw mixed gguf. Any other ggml type is a bug in the
+        // file for this engine, not a path to run: refuse it here instead of finding out in a kernel.
+        const MODEL_TYPES: &[GgmlType] = &[
+            GgmlType::F32,
+            GgmlType::BF16,
+            GgmlType::Q8_0,
+            GgmlType::Q4_K,
+            GgmlType::Q5_K,
+            GgmlType::Q6_K,
+            GgmlType::IQ4_XS,
+            GgmlType::IQ4_NL, // the shard-2 PLE table
+            GgmlType::IQ2_XS,
+            GgmlType::IQ2_S,
+            GgmlType::IQ3_XXS,
+            GgmlType::IQ3_S,
+        ];
+        for t in model.tensors() {
+            if !MODEL_TYPES.contains(&t.ty) {
+                return Err(Error(format!(
+                    "{}: type {} is not used by the Ora 3.5bpw model",
+                    t.name, t.ty
+                )));
+            }
+        }
         let cfg = Config::from_gguf(&model)?;
+        // The paths below have one form here (BF16 embedding/PLE, Q8_0 trunk HC, Q4_K MTP HC).
+        expect(&model, "token_embd.weight", GgmlType::BF16)?;
+        expect(&model, "per_layer_token_embd.weight", GgmlType::IQ4_NL)?;
+        expect(&model, "output_hc_down.weight", GgmlType::BF16)?;
+        expect(&model, "output_hc_up.weight", GgmlType::BF16)?;
+        let p = |s: &str| format!("blk.{}.{s}", cfg.ple_layer);
+        expect(&model, &p("ple_key.weight"), GgmlType::BF16)?;
+        expect(&model, &p("ple_value.weight"), GgmlType::BF16)?;
+        expect(&model, &p("ple_conv1d.weight"), GgmlType::BF16)?;
+        for il in 0..=cfg.n_layer {
+            let ty = if il < cfg.n_layer {
+                GgmlType::Q8_0
+            } else {
+                GgmlType::Q4_K // the MTP block
+            };
+            for which in ["attn", "ffn"] {
+                expect(&model, &format!("blk.{il}.hc_{which}_down_inject.weight"), ty)?;
+                expect(&model, &format!("blk.{il}.hc_{which}_up.weight"), ty)?;
+            }
+        }
         let layers = (0..cfg.n_layer)
             .map(|il| layer(&model, &cfg, il))
             .collect::<Result<Vec<_>>>()?;

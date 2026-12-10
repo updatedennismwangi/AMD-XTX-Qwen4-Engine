@@ -61,10 +61,45 @@ pub(super) const SWAP_MIN: usize = 1024;
 
 // Includes parked token IDs, checkpoint buffers and the packed attention caches (of a handed-over
 // sequence the pooled keys); not the host blocks of a handed-over sequence, of which the shelf
-// holds one set.
-const PARK_BUDGET: u64 = 4 << 30;
+// holds one set. Eight GiB holds one full 524K sequence (K/V + 48 checkpoints) or two to three
+// shorter ones; the fast all-KV prefill makes an evicted sequence cheap to rebuild.
+const PARK_BUDGET: u64 = 8 << 30;
+
+/// One parked conversation for the management console.
+#[derive(Clone, Debug)]
+pub struct ParkedInfo {
+    pub tokens: usize,
+    pub used: u64,
+    pub spec: bool,
+    /// K/V + checkpoint bytes; excludes handed-over host planes.
+    pub bytes: u64,
+    pub host_bytes: u64,
+    pub checkpoints: usize,
+}
 
 impl Session {
+    /// Parked conversations, oldest first.
+    pub fn parked_info(&self) -> Vec<ParkedInfo> {
+        self.shelf
+            .iter()
+            .map(|s| ParkedInfo {
+                tokens: s.seq.len(),
+                used: s.used,
+                spec: s.spec,
+                bytes: s.bytes(),
+                host_bytes: s.p.host_bytes(),
+                checkpoints: s.p.checkpoint_count(),
+            })
+            .collect()
+    }
+
+    /// Releases every parked conversation and keeps the live sequence.
+    pub fn clear_parked(&mut self, dec: &mut Decoder) {
+        for s in self.shelf.drain(..) {
+            dec.unpark_drop(s.p);
+        }
+    }
+
     pub(super) fn make_room(
         &mut self,
         dec: &mut Decoder,
@@ -137,7 +172,7 @@ pub(super) fn checkpoint(
 ) -> Result<()> {
     let t = Instant::now();
     let l = dec.checkpoints();
-    if l.len() >= CKPT_SLOTS && !l.contains(&(len as u32)) {
+    if l.len() >= dec.ckpt_slots() && !l.contains(&(len as u32)) {
         let gone = (0..l.len() - 1)
             .filter(|&i| l[i] as usize != pin)
             .min_by_key(|&i| l[i + 1] - if i == 0 { 0 } else { l[i - 1] });

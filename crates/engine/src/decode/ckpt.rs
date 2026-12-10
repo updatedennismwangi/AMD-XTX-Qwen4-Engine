@@ -2,8 +2,18 @@
 
 use super::*;
 
-/// Checkpoint slots per sequence ([`Decoder::checkpoint`]; 66 MB of host memory each).
-pub const CKPT_SLOTS: usize = 24;
+/// Fewest checkpoint slots per sequence (66 MB of host memory each). At 200K tokens this is one
+/// checkpoint per roughly 8K tokens, the tuning that worked before 524K.
+pub const CKPT_SLOTS_MIN: usize = 24;
+/// Most checkpoint slots per sequence. 48 x 66 MB is about 3.1 GiB; with the 8 GiB parked-sequence
+/// budget it leaves the host heap room for one full 524K sequence plus the 4 GiB safety margin.
+pub const CKPT_SLOTS_MAX: usize = 48;
+/// Checkpoint slots for a sequence: one per 8K tokens, clamped to [`CKPT_SLOTS_MIN`] and
+/// [`CKPT_SLOTS_MAX`]. The decoder starts at the context maximum; a request lowers it to its own
+/// prompt + output length, so a 200K conversation does not pay for the 524K maximum.
+pub fn checkpoint_slots(tokens: u32) -> usize {
+    ((tokens as usize) / 8192).clamp(CKPT_SLOTS_MIN, CKPT_SLOTS_MAX)
+}
 /// Host memory left free by checkpoints, parked sequences and the host blocks of a tiered cache.
 pub(super) const HOST_KEEP: u64 = 4 << 30;
 
@@ -42,6 +52,10 @@ impl Parked {
     pub fn checkpoint_at(&self, max: u32) -> Option<u32> {
         self.slots.iter().rev().map(|s| s.len).find(|&l| l <= max)
     }
+    /// Number of checkpoints held.
+    pub fn checkpoint_count(&self) -> usize {
+        self.slots.len()
+    }
     /// Whether the sequence holds host blocks of the tiered cache instead of a copy of its cells.
     pub fn handed(&self) -> bool {
         self.handed
@@ -62,6 +76,16 @@ impl Parked {
 }
 
 impl<'g> Decoder<'g> {
+    /// Checkpoint slots this decoder keeps (one per 8K sequence tokens, 24 to 48).
+    pub fn ckpt_slots(&self) -> usize {
+        self.ckpt_slots
+    }
+
+    /// Sets the checkpoint cap for the sequence about to run.
+    pub fn set_ckpt_slots(&mut self, tokens: u32) {
+        self.ckpt_slots = checkpoint_slots(tokens);
+    }
+
     /// (source buffer, offset, bytes) of everything that cannot be cut back to an earlier sequence
     /// length: GDN states + conv windows, the PLE conv history, the final residual (the MTP block's
     /// hidden row of the last position) and the raw-key ring of every attention cache (trunk + MTP).
@@ -84,7 +108,7 @@ impl<'g> Decoder<'g> {
     /// Saves the recurrent state of the sequence as it is now (TODO 7.0 / 7.6) in a checkpoint slot
     /// (66 MB of host memory, one GPU copy). `len` = the sequence length, i.e. the position the next step
     /// decodes. [`Decoder::restore`] brings the decoder back to this point however far the sequence has
-    /// grown since. At most [`CKPT_SLOTS`] are kept: when they are full, the one whose loss leaves the
+    /// grown since. At most [`Decoder::ckpt_slots`] are kept: when they are full, the one whose loss leaves the
     /// smallest gap goes (never the newest).
     ///
     /// Works after a reset, a step, a prefill chunk or an accepted window. The decoder is left in the
@@ -125,7 +149,7 @@ impl<'g> Decoder<'g> {
         let buf = match self.slots.iter().position(|s| s.len == len) {
             Some(i) => self.slots.remove(i).buf,
             None => {
-                if self.slots.len() >= CKPT_SLOTS {
+                if self.slots.len() >= self.ckpt_slots {
                     // the slot whose removal joins the two smallest neighbouring gaps
                     let l = |i: usize| self.slots[i].len;
                     let i = (0..self.slots.len() - 1)
@@ -175,6 +199,11 @@ impl<'g> Decoder<'g> {
     /// Sequence lengths of the checkpoints held, ascending.
     pub fn checkpoints(&self) -> Vec<u32> {
         self.slots.iter().map(|s| s.len).collect()
+    }
+
+    /// Number of checkpoints held.
+    pub fn checkpoint_count(&self) -> usize {
+        self.slots.len()
     }
 
     /// Drops the checkpoints beyond `len` (with `at`: the one at `len` too): call it when the sequence
@@ -232,7 +261,7 @@ impl<'g> Decoder<'g> {
                 "the decoder runs on this sequence's blocks"
             );
             let c = self.cache_layout();
-            let n = u64::from(len) * AttnCache::cell_bytes(self.kv_q8);
+            let n = u64::from(len) * crate::attn::KV_CELL_BYTES;
             self.gpu.once(|r| {
                 for (src, dst) in p.host.iter().zip(&self.hosts) {
                     r.copy(src, c.hk(), dst, c.hk(), n);
@@ -262,12 +291,12 @@ impl<'g> Decoder<'g> {
     /// Bytes per sequence position that [`Decoder::park`] copies (K/V cells and pooled keys of all
     /// caches; the pooled keys alone, 64 B per cache, when the sequence is handed over).
     pub fn park_bytes_per_token(&self) -> u64 {
-        self.caches.len() as u64 * (2 * AttnCache::cell_bytes(self.kv_q8) + 64)
+        self.caches.len() as u64 * (2 * crate::attn::KV_CELL_BYTES + 64)
     }
 
     fn parked_cache_layout(&self, len: u32) -> (u64, u64) {
         (
-            u64::from(len) * AttnCache::cell_bytes(self.kv_q8),
+            u64::from(len) * crate::attn::KV_CELL_BYTES,
             u64::from(len).div_ceil(4) * 256,
         )
     }
@@ -395,7 +424,7 @@ impl<'g> Decoder<'g> {
         // ones, or new ones
         let next = next.filter(|p| p.handed && !p.host.is_empty());
         let fresh = next.is_none() && self.host_spare.is_empty();
-        let block = AttnCache::host_bytes(self.ctx, self.kv_q8);
+        let block = AttnCache::host_bytes(self.ctx);
         let need = (pooled + if fresh { block } else { 0 }) * n as u64;
         self.gpu.check_budget(Heap::Host, need, HOST_KEEP)?;
         let kv = self.host_buffers(pooled, n)?;
@@ -554,7 +583,7 @@ impl<'g> Decoder<'g> {
     }
 
     fn trim_free_slots(&mut self) {
-        while self.slot_free.len() + self.slots.len() > CKPT_SLOTS {
+        while self.slot_free.len() + self.slots.len() > self.ckpt_slots {
             let b = self.slot_free.pop().unwrap();
             self.gpu.free(b);
         }

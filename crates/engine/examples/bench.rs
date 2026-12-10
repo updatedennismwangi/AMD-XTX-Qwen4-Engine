@@ -623,20 +623,14 @@ fn main() {
     let g = Gpu::new().unwrap();
     let t_load = Instant::now();
     let (dw, _) = load(&g, &w.model, 1 << 30).unwrap();
-    // K/V cache: Q8_0 beyond the parity context (serving, TODO A8), F16 at 65536; `--kv f16|q8` overrides
-    let kv_q8 = match arg(&a, "--kv", if ctx > 65536 { "q8" } else { "f16" }).as_str() {
-        "q8" => true,
-        "f16" => false,
-        o => panic!("--kv {o}: f16 or q8"),
-    };
-    let mut dec = Decoder::with_kv(
+    // the serving K/V cache is Q4_0 only
+    let mut dec = Decoder::new(
         &g,
         &dw,
         ctx,
         w.cfg.rms_eps,
         w.cfg.rope_freq_base as f32,
         false,
-        kv_q8,
     )
     .unwrap();
     // draft-head shortlist (TODO 6.2): --shortlist N static tokens + a ring of 8192 (0 = full head)
@@ -703,7 +697,7 @@ fn main() {
             (_, true) => ", ring warm across requests",
             (_, false) => ", ring emptied per request",
         },
-        if kv_q8 { "Q8_0" } else { "F16" },
+        "Q4_0",
         mib(&vram0),
         mib(&vram1) - mib(&vram0),
         prefill_mode
@@ -718,7 +712,7 @@ fn main() {
             "runner": "examples/bench",
             "mode": if switch { "switch" } else if two_turn { "two-turn" } else { "requests" },
             "ctx": ctx,
-            "kv": if kv_q8 { "q8_0" } else { "f16" },
+            "kv": "q4_0",
             "spec_depth": spec,
             "margins": margins(),
             "suffix": suffix().map(|p| p.min_k),

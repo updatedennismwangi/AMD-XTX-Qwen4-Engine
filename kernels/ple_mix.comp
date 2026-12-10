@@ -14,11 +14,12 @@ layout(push_constant, scalar) uniform P {
     F32Buf nk;     // f32[8192]
     F32Buf nq;
     F32Buf nc;
-    F16Buf cw;     // f16[4 × 8192], w[k + 4c]
+    U16Buf cw;     // BF16[4 × 8192], w[k + 4c]
     F32Buf win;    // f32[9 × 8192] history, oldest first
     float eps;
     uint pad;
 } p;
+float cwv(uint i) { return uintBitsToFloat(uint(p.cw.v[i]) << 16); }
 shared float part[8];
 float wg_sum(float v) {
     v = subgroupAdd(v);
@@ -56,8 +57,8 @@ void main() {
         precise float x = vv[j] * rg * p.nc.v[c];
         precise float h[9];
         [[unroll]] for (uint k = 0u; k < 9u; k++) h[k] = p.win.v[k * 8192u + c];
-        precise float y = float(p.cw.v[4u * c]) * h[0] + float(p.cw.v[4u * c + 1u]) * h[3]
-                + float(p.cw.v[4u * c + 2u]) * h[6] + float(p.cw.v[4u * c + 3u]) * x;
+        precise float y = cwv(4u * c) * h[0] + cwv(4u * c + 1u) * h[3]
+                + cwv(4u * c + 2u) * h[6] + cwv(4u * c + 3u) * x;
         precise float conv = y / (1.0 + exp(-y));
         [[unroll]] for (uint k = 0u; k < 8u; k++) p.win.v[k * 8192u + c] = h[k + 1u];
         p.win.v[8u * 8192u + c] = x;

@@ -15,12 +15,13 @@ layout(push_constant, scalar) uniform P {
     F32Buf nk;     // f32[8192]
     F32Buf nq;
     F32Buf nc;
-    F16Buf cw;     // f16[4 × 8192], w[k + 4c]
+    U16Buf cw;     // BF16[4 × 8192], w[k + 4c]
     F32Buf win;    // f32[9 × 8192] history of the committed sequence, oldest first
     F32Buf store;  // f32[4][8192] conv inputs, in = previous window, out = this window
     float eps;
     uint cols;
 } p;
+float cwv(uint i) { return uintBitsToFloat(uint(p.cw.v[i]) << 16); }
 shared float part[8];
 float wg_sum(float v) {
     v = subgroupAdd(v);
@@ -78,8 +79,8 @@ void main() {
             }
         }
         for (uint col = 0u; col < p.cols; col++) {
-            precise float y = float(p.cw.v[4u * c]) * s[col] + float(p.cw.v[4u * c + 1u]) * s[col + 3u]
-                    + float(p.cw.v[4u * c + 2u]) * s[col + 6u] + float(p.cw.v[4u * c + 3u]) * s[col + 9u];
+            precise float y = cwv(4u * c) * s[col] + cwv(4u * c + 1u) * s[col + 3u]
+                    + cwv(4u * c + 2u) * s[col + 6u] + cwv(4u * c + 3u) * s[col + 9u];
             precise float conv = y / (1.0 + exp(-y));
             p.res.v[8192u * col + c] += vs[col][j] + conv;
         }

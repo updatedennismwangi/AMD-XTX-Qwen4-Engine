@@ -1,11 +1,14 @@
 //! Dequantisation of the ggml block formats present in the model:
-//! F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ4_XS, IQ4_NL.
+//! F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS, IQ4_NL.
 //!
 //! Every function mirrors the scalar reference in llama.cpp `ggml/src/ggml-quants.c`
 //! (`dequantize_row_*`), operation for operation, so results are bit-identical
 //! (verified against `ggml_get_type_traits(t)->to_float` in `tests/vs_ggml.rs`).
 
+mod grids;
+
 use gguf::GgmlType;
+use grids::{IQ2S_GRID, IQ2XS_GRID, IQ3S_GRID, IQ3XXS_GRID, KSIGNS_IQ2XS};
 
 pub const QK_K: usize = 256;
 
@@ -173,6 +176,131 @@ pub fn deq_iq4_xs(b: &[u8], y: &mut [f32]) {
     }
 }
 
+#[inline]
+fn g8(g: u64, j: usize) -> f32 {
+    ((g >> (8 * j)) & 0xff) as f32
+}
+
+#[inline]
+fn g4(g: u32, j: usize) -> f32 {
+    ((g >> (8 * j)) & 0xff) as f32
+}
+
+#[inline]
+fn sign(bit: u8) -> f32 {
+    if bit != 0 { -1.0 } else { 1.0 }
+}
+
+/// IQ2_XS block (74 B): f16 d, 32 × u16 (9-bit iq2xs_grid index + 7-bit sign code), 8 scale bytes
+/// (low nibble = first 16 weights, high nibble = second 16).
+pub fn deq_iq2_xs(b: &[u8], y: &mut [f32]) {
+    for (blk, out) in b.chunks_exact(74).zip(y.chunks_exact_mut(QK_K)) {
+        let d = f16_to_f32(rd16(blk, 0));
+        let qs = &blk[2..66];
+        let scales = &blk[66..74];
+        for ib in 0..8 {
+            let sc = scales[ib];
+            let db0 = d * (0.5f32 + (sc & 0xf) as f32) * 0.25f32;
+            let db1 = d * (0.5f32 + (sc >> 4) as f32) * 0.25f32;
+            for l in 0..4 {
+                let w = rd16(qs, 2 * (4 * ib + l));
+                let grid = IQ2XS_GRID[(w & 511) as usize];
+                let sg = KSIGNS_IQ2XS[(w >> 9) as usize];
+                let db = if l < 2 { db0 } else { db1 };
+                for j in 0..8 {
+                    out[32 * ib + 8 * l + j] = db * g8(grid, j) * sign(sg & (1 << j));
+                }
+            }
+        }
+    }
+}
+
+/// IQ2_S block (82 B): f16 d, 64 B grid indices, 8 B qh (2 high index bits per ib32), 8 scale bytes;
+/// sign bytes live in the second half of qs.
+pub fn deq_iq2_s(b: &[u8], y: &mut [f32]) {
+    for (blk, out) in b.chunks_exact(82).zip(y.chunks_exact_mut(QK_K)) {
+        let d = f16_to_f32(rd16(blk, 0));
+        let qs = &blk[2..66];
+        let qh = &blk[66..74];
+        let scales = &blk[74..82];
+        for ib in 0..8 {
+            let sc = scales[ib];
+            let db0 = d * (0.5f32 + (sc & 0xf) as f32) * 0.25f32;
+            let db1 = d * (0.5f32 + (sc >> 4) as f32) * 0.25f32;
+            for l in 0..4 {
+                let idx = (qs[4 * ib + l] as u32) | (((qh[ib] as u32) << (8 - 2 * l)) & 0x300);
+                let grid = IQ2S_GRID[idx as usize];
+                let sg = qs[32 + 4 * ib + l];
+                let db = if l < 2 { db0 } else { db1 };
+                for j in 0..8 {
+                    out[32 * ib + 8 * l + j] = db * g8(grid, j) * sign(sg & (1 << j));
+                }
+            }
+        }
+    }
+}
+
+/// IQ3_XXS block (98 B): f16 d, 64 B grid indices, 8 × u32 aux (4 sign codes + a 4-bit scale).
+pub fn deq_iq3_xxs(b: &[u8], y: &mut [f32]) {
+    for (blk, out) in b.chunks_exact(98).zip(y.chunks_exact_mut(QK_K)) {
+        let d = f16_to_f32(rd16(blk, 0));
+        let qs = &blk[2..66];
+        let ss = &blk[66..98];
+        for ib in 0..8 {
+            let aux = u32::from_le_bytes([
+                ss[4 * ib],
+                ss[4 * ib + 1],
+                ss[4 * ib + 2],
+                ss[4 * ib + 3],
+            ]);
+            let db = d * (0.5f32 + (aux >> 28) as f32) * 0.5f32;
+            for l in 0..4 {
+                let sg = KSIGNS_IQ2XS[((aux >> (7 * l)) & 127) as usize];
+                let g1 = IQ3XXS_GRID[qs[8 * ib + 2 * l] as usize];
+                let g2 = IQ3XXS_GRID[qs[8 * ib + 2 * l + 1] as usize];
+                for j in 0..4 {
+                    out[32 * ib + 8 * l + j] = db * g4(g1, j) * sign(sg & (1 << j));
+                    out[32 * ib + 8 * l + j + 4] = db * g4(g2, j) * sign(sg & (16 << j));
+                }
+            }
+        }
+    }
+}
+
+/// IQ3_S block (110 B): f16 d, 64 B grid indices, 8 B qh, 32 sign bytes, 4 scale bytes (one byte per
+/// two ib32 sub-blocks: low nibble = first, high nibble = second).
+pub fn deq_iq3_s(b: &[u8], y: &mut [f32]) {
+    for (blk, out) in b.chunks_exact(110).zip(y.chunks_exact_mut(QK_K)) {
+        let d = f16_to_f32(rd16(blk, 0));
+        let qs = &blk[2..66];
+        let qh = &blk[66..74];
+        let signs = &blk[74..106];
+        let scales = &blk[106..110];
+        for p in 0..4 {
+            let sc = scales[p];
+            let db1 = d * (1.0f32 + 2.0f32 * (sc & 0xf) as f32);
+            let db2 = d * (1.0f32 + 2.0f32 * (sc >> 4) as f32);
+            for half in 0..2 {
+                let db = if half == 0 { db1 } else { db2 };
+                let qb = 16 * p + 8 * half;
+                let sb = 8 * p + 4 * half;
+                for l in 0..4 {
+                    let i1 = (qs[qb + 2 * l] as u32) | (((qh[2 * p + half] as u32) << (8 - 2 * l)) & 256);
+                    let i2 = (qs[qb + 2 * l + 1] as u32) | (((qh[2 * p + half] as u32) << (7 - 2 * l)) & 256);
+                    let g1 = IQ3S_GRID[i1 as usize];
+                    let g2 = IQ3S_GRID[i2 as usize];
+                    let sg = signs[sb + l];
+                    for j in 0..4 {
+                        let o = 64 * p + 32 * half + 8 * l + j;
+                        out[o] = db * g4(g1, j) * sign(sg & (1 << j));
+                        out[o + 4] = db * g4(g2, j) * sign(sg & (16 << j));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Dequantise `y.len()` elements of type `ty` from `b`. `y.len()` must be a multiple of the block size and
 /// `b` must hold exactly those blocks.
 pub fn dequantize(ty: GgmlType, b: &[u8], y: &mut [f32]) {
@@ -207,6 +335,10 @@ pub fn dequantize(ty: GgmlType, b: &[u8], y: &mut [f32]) {
         GgmlType::Q4_K => deq_q4_k(b, y),
         GgmlType::Q5_K => deq_q5_k(b, y),
         GgmlType::Q6_K => deq_q6_k(b, y),
+        GgmlType::IQ2_XS => deq_iq2_xs(b, y),
+        GgmlType::IQ2_S => deq_iq2_s(b, y),
+        GgmlType::IQ3_XXS => deq_iq3_xxs(b, y),
+        GgmlType::IQ3_S => deq_iq3_s(b, y),
         GgmlType::IQ4_NL => deq_iq4_nl(b, y),
         GgmlType::IQ4_XS => deq_iq4_xs(b, y),
         t => panic!("dequantize: type {t} is not used by this model"),

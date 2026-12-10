@@ -3,8 +3,7 @@
 use super::*;
 
 pub struct AttnKernels {
-    /// `[F16 cache, Q8_0 cache]` variants.
-    pub(crate) prep: [Kernel; 2],
+    pub(crate) prep: Kernel,
     pub(crate) score: Kernel,
     /// `attn_score_win` for 1 … 4 columns (TODO Q6): the scores of a decode window in one grid.
     pub(crate) score_win: [Kernel; 4],
@@ -19,22 +18,18 @@ pub struct AttnKernels {
     /// `attn_topk_wide1` / `attn_topk_wide2` (TODO Q7): the top-k of more than 32,768 blocks (contexts
     /// above 131072) as a top-k per slice of 32,768 blocks and a merge. Consumes the score array.
     pub(crate) topk_sliced: [Kernel; 2],
-    pub(crate) sparse: [Kernel; 2],
+    pub(crate) sparse: Kernel,
     pub(crate) combine: Kernel,
     /// `ATTN_XP=1` (TODO K4): `topk` / `combine` are the first forms (`kernels/xp_attn_*.comp`), the same
     /// bits (`--test attn attn_xp_same_bits`); only the time differs.
     pub xp: bool,
-    /// `ATTN_SPARSE_XP=1` (TODO P4): `sparse` is the experiment form `kernels/xp_attn_sparse.comp` (one
-    /// query pointer per key block), the same bits (`--test attn_sparse attn_sparse_same_bits`), faster
-    /// in a hot chain and slower in the window: not the default.
-    pub xp_sparse: bool,
     /// `ATTN_SCORE_WIN=1` (TODO Q6): decode windows score with `attn_score_win`, the same bits
     /// (`--test attn attn_score_same_bits`). Off until it is gated and timed on the card.
     pub win_score: bool,
     /// 0, or the ring size of the tiered caches served (TODO T2, [`AttnKernels::set_hot`]): `ring` then
     /// holds `[prep, sparse]` built with that `HOT`; `prep` / `sparse` stay the plain forms.
     pub hot: u32,
-    pub(crate) ring: Option<[[Kernel; 2]; 3]>,
+    pub(crate) ring: Option<[Kernel; 3]>,
     /// Tiered caches only (TODO T3): record the plain forms, which are the same bits while the cells
     /// read and written lie below [`shallow_limit`]. Set by `Decoder::tier_before`.
     pub shallow: bool,
@@ -56,37 +51,21 @@ pub const SCORE_MM_COLS: u32 = 64;
 /// Step-buffer word that holds the position of the token being decoded.
 pub const STEP_POS: u64 = 0;
 
-/// Cells whose V loads `attn_sparse` issues together in its phase 3 (`ATTN_SPARSE_AHEAD` = 0, 2 or 4;
-/// TODO F29). 0 = a cell's loads when the cell is accumulated.
-pub fn sparse_ahead() -> u32 {
-    static AHEAD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *AHEAD.get_or_init(|| match std::env::var("ATTN_SPARSE_AHEAD").as_deref() {
-        Err(_) | Ok("0") => 0,
-        Ok("2") => 2,
-        Ok("4") => 4,
-        Ok(v) => panic!("ATTN_SPARSE_AHEAD = {v}"),
-    })
-}
-
 impl AttnKernels {
     pub fn new(gpu: &Gpu) -> Result<AttnKernels> {
         let on = |name: &str| std::env::var(name).is_ok_and(|v| v != "0");
-        let mut k = Self::with_forms(gpu, on("ATTN_XP"), on("ATTN_SPARSE_XP"))?;
+        let mut k = Self::with_forms(gpu, on("ATTN_XP"))?;
         k.win_score = on("ATTN_SCORE_WIN");
         Ok(k)
     }
 
     pub fn with_xp(gpu: &Gpu, xp: bool) -> Result<AttnKernels> {
-        Self::with_forms(gpu, xp, false)
+        Self::with_forms(gpu, xp)
     }
 
-    /// `xp`: the first forms of top-k and combine; `xp_sparse`: the experiment form of the sparse attention.
-    pub fn with_forms(gpu: &Gpu, xp: bool, xp_sparse: bool) -> Result<AttnKernels> {
-        let (sname, sspv) = if xp_sparse {
-            ("xp_attn_sparse", kernels::XP_ATTN_SPARSE)
-        } else {
-            ("attn_sparse", kernels::ATTN_SPARSE)
-        };
+    /// `xp`: the first forms of top-k and combine.
+    pub fn with_forms(gpu: &Gpu, xp: bool) -> Result<AttnKernels> {
+        let (sname, sspv) = ("attn_sparse", kernels::ATTN_SPARSE);
         let (topk, combine) = if xp {
             (
                 gpu.kernel("xp_attn_topk", kernels::XP_ATTN_TOPK, 32, &[])?,
@@ -99,10 +78,7 @@ impl AttnKernels {
             )
         };
         Ok(AttnKernels {
-            prep: [
-                gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[0])?,
-                gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[1])?,
-            ],
+            prep: gpu.kernel("attn_prep", kernels::ATTN_PREP, 32, &[0, 0])?,
             score: gpu.kernel("attn_score", kernels::ATTN_SCORE, 32, &[])?,
             score_win: [
                 gpu.kernel("attn_score_win", kernels::ATTN_SCORE_WIN, 32, &[1])?,
@@ -124,13 +100,9 @@ impl AttnKernels {
                 gpu.kernel("attn_topk_wide1", kernels::ATTN_TOPK_WIDE1, 32, &[])?,
                 gpu.kernel("attn_topk_wide2", kernels::ATTN_TOPK_WIDE2, 32, &[])?,
             ],
-            sparse: [
-                gpu.kernel(sname, sspv, 32, &[0, 0, 0, sparse_ahead()])?,
-                gpu.kernel(sname, sspv, 32, &[1, 0, 0, sparse_ahead()])?,
-            ],
+            sparse: gpu.kernel(sname, sspv, 32, &[0, 0])?,
             combine,
             xp,
-            xp_sparse,
             win_score: false,
             hot: 0,
             ring: None,
@@ -431,7 +403,7 @@ impl AttnKernels {
         proj(r, &w.iq, 512, s.iqf);
         r.barrier();
         r.dispatch(
-            self.prep_k(cache.q8),
+            self.prep_k(),
             [23, cols, 1],
             &PrepArgs {
                 step: step + STEP_POS,
@@ -489,7 +461,7 @@ impl AttnKernels {
             s.sel,
             s.nsel(),
             s.q,
-            (cache.k(), cache.v(), cache.q8),
+            (cache.k(), cache.v()),
             (cache.hk(), cache.hv()),
             if deep_slots {
                 cache.slot_args()

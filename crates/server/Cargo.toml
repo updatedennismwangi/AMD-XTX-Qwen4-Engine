@@ -18,8 +18,8 @@ tokenizer = { path = "../tokenizer" }
 template = { path = "../template" }
 vision = { path = "../vision" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "signal", "macros", "time"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "signal", "macros", "time", "fs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
