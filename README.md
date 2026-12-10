@@ -10,6 +10,11 @@ This fork of [Maggus407/AMD-XTX-Qwen4-Engine](https://github.com/Maggus407/AMD-X
 Q4_0 K/V on the card, 524288 context by default, the PLE table pinned in host RAM, and the live
 console. Upstream is the place for the general engine and its other branches.
 
+**Why Vulkan, not HIP:** the backend was a measurement, not a preference. In the spike
+(`spike/RESULTS.md`) an empty dispatch costs 0.19 µs in a pre-recorded Vulkan command buffer against
+2.44 µs on HIP, and 800 alternating decode-like launches run about 20 % faster; long kernels reach
+the same roofline on both. The engine records a token's command buffer once and replays it.
+
 This branch is specialized to that GGUF (default
 `~/fast-models/Qwen4-35B-A3B-Ora-3.5bpw-00001-of-00002.gguf`): the loader rejects any tensor type
 outside its mix, and the reference UD-IQ4_XS-only paths (Q5_K token embedding, F16 PLE conv, IQ4_XS /
