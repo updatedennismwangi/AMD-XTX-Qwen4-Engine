@@ -1,4 +1,4 @@
-# AMD-Engine — Ora 3.5bpw branch
+# AMD-Engine — Qwen4-35B-A3B at 300 tok/s on the RX 7900 XTX (Ora 3.5bpw)
 
 An inference engine for exactly one model on one GPU family:
 **Qwen4-35B-A3B Ora 3.5bpw** (mixed IQ2/IQ3/Q4_K/Q5_K/Q6_K/Q8_0/BF16 GGUF, arch `qwen4exp`) on the
@@ -9,6 +9,15 @@ This fork of [Maggus407/AMD-XTX-Qwen4-Engine](https://github.com/Maggus407/AMD-X
 (MIT) is the Ora 3.5bpw serving configuration: the same engine, retargeted to the Ora GGUF, with
 Q4_0 K/V on the card, 524288 context by default, the PLE table pinned in host RAM, and the live
 console. Upstream is the place for the general engine and its other branches.
+
+![Engine console: 301.5 tok/s decode, 4,370 tok/s prefill, 524,288 context, 4.66 GiB VRAM free](docs/console.jpeg)
+
+**At a glance:** 301.5 tok/s decode and 4,370 tok/s prefill on a live 32K request; decode runs
+260–310 tok/s through the short and mid contexts (~200 at 350K, ~150 at the full 524,288), while
+prefill holds 4,100–4,800 tok/s across the whole range. 524,288 context with vision loaded uses
+19.27 of 23.93 GiB of VRAM and leaves 4.66 GiB free. A 480,355-token needle prompt answered exactly.
+Proof and caveats: [`bench/results/NEEDLE-20261210.md`](bench/results/NEEDLE-20261210.md); the
+tables below carry the measured profile.
 
 **Why Vulkan, not HIP:** the backend was a measurement, not a preference. In the spike
 (`spike/RESULTS.md`) an empty dispatch costs 0.19 µs in a pre-recorded Vulkan command buffer against
@@ -23,8 +32,8 @@ is supported). The benchmark table below is the upstream reference run; on the O
 measures 4.0–4.6K tok/s prefill at 32K tokens and up to ~267 tok/s on a 31K code-generation workload
 (MTP depth 3 with the third draft gated at top-2 margin 2.5; code-dependent draft acceptance).
 
-It exists because a single-purpose engine can be much faster than a general one. Measured on the
-development machine (131072 context, Q8_0 K/V cache, MTP speculation depth 2, 5-seed medians):
+For reference, the upstream engine on the UD-IQ4_XS quant measures (131072 context, Q8_0 K/V cache,
+MTP speculation depth 2, 5-seed medians):
 
 | | llama.cpp (Vulkan, same machine) | This engine |
 | --- | --- | --- |
@@ -32,9 +41,9 @@ development machine (131072 context, Q8_0 K/V cache, MTP speculation depth 2, 5-
 | Prefill | about 2,200 tok/s | 3,600–3,850 tok/s on prompts of 1.3K to 128K tokens; 4,100–4,350 on prompts up to 20K with `PF_MAX_TOK=2048` (`--prefill split`, the more exact form: 2,500–2,750) |
 | Model load, warm / cold page cache | — | 1.5 s / 4.4 s |
 
-The table above is the upstream UD-IQ4_XS reference; it used 65536 or 131072 context. This Ora branch
-accepts 65536, 131072, 262144, 393216 and 524288; the default is **524288**, with every Q4_0 K/V cell
-on the card (`KV_HOT=auto` restores the tiered host-history ring).
+That reference used 65536 or 131072 context. This Ora branch accepts 65536, 131072, 262144, 393216
+and 524288; the default is **524288**, with every Q4_0 K/V cell on the card (`KV_HOT=auto` restores
+the tiered host-history ring).
 
 Speed with a full context (one prompt of that length, then 512 generated tokens; 2 seeds each):
 
@@ -119,11 +128,11 @@ and caveats: [`bench/results/NEEDLE-20261210.md`](bench/results/NEEDLE-20261210.
 
 | Item | Requirement |
 | --- | --- |
-| GPU | Radeon RX 7900 XTX (24 GB); other RDNA3 cards (Navi31/32/33) are accepted but untested. At the default 524288 context the engine holds about 19.3 GiB of VRAM with the vision tower (14.4 GiB weights, 3.4 GiB Q4_0 K/V, 0.6 GiB scratch/state), leaving about 4.6 GiB for the desktop and compute |
-| OS / driver | Linux with Mesa RADV. Developed on Arch Linux, kernel 7.3, Mesa 26.3.1. The driver must offer `VK_KHR_cooperative_matrix` |
+| GPU | Radeon RX 7900 XTX (24 GB); other RDNA3 cards (Navi31/32/33) are accepted but untested. At the default 524288 context the engine holds about 19.3 GiB of VRAM (14.4 GiB weights, 0.86 GiB vision, 3.4 GiB Q4_0 K/V, 0.6 GiB scratch/state), leaving about 4.6 GiB for the desktop and compute |
+| OS / driver | Debian 13 (trixie), kernel 6.12, Mesa RADV 26.1.6; upstream was developed on Arch Linux. Linux with a recent Mesa RADV should work, but only this one Debian machine has run it; the driver must offer `VK_KHR_cooperative_matrix` |
 | Host RAM | 30 GiB is enough: the 10.7 GiB lookup table is pinned; the active sequence keeps its K/V on the card, with no host K/V copy. Parked conversations use up to 8 GiB of host cache, and checkpoints add up to 3.1 GiB at 524288. The weight file is uploaded to VRAM, not kept in host RAM |
-| Build tools | Rust 1.99.1 through `rustup` (pinned in `rust-toolchain.toml`), `glslangValidator` (package `glslang`), the Vulkan loader |
-| Model | Both shards of `Qwen4-35B-A3B-Ora-3.5bpw` (`…-00001-of-00002.gguf`, 15 GB, and `…-00002-of-00002.gguf`, 11 GB) in the same directory, plus `mmproj-BF16.gguf` for vision |
+| Build tools | Rust 1.99.1 through `rustup` (pinned in `rust-toolchain.toml`), `glslangValidator` (package `glslang`), the Vulkan loader. Node.js/npm only if you rebuild the console |
+| Model | The 3.5bpw GGUF from [oracomputing/Qwen4-35B-A3B-Ora-GGUF](https://huggingface.co/oracomputing/Qwen4-35B-A3B-Ora-GGUF): `…-00001-of-00002.gguf` (15.5 GB of weights), `…-00002-of-00002.gguf` (11.5 GB, a single IQ4_NL tensor — the ~20B-parameter n-gram/PLE table), and `mmproj-BF16.gguf` for vision, all in one directory |
 
 ## Build and run
 
@@ -140,6 +149,10 @@ target/release/amd-engine info
 
 # The server preloads the model, vision tower, K/V cache and PLE table at startup.
 target/release/amd-engine-server --host 0.0.0.0 --port 8080 --ctx 524288
+
+# With vision (about 850 MiB more VRAM; text-only starts do not need it):
+target/release/amd-engine-server --host 0.0.0.0 --port 8080 --ctx 524288 \
+    --mmproj /path/to/mmproj-BF16.gguf
 ```
 
 The management console is at `http://<host>:8080/admin`. It is a Vue 3 + TypeScript page served by
@@ -173,11 +186,10 @@ request at a time. There is no authentication. The default binds `0.0.0.0:8080`;
 
 ### Run as a systemd service
 
-The development machine runs the server as `amd-engine.service` from
-[`deploy/amd-engine.service`](deploy/amd-engine.service). The unit runs as `update`, preloads the
-model at start, keeps it warm, restarts on failure, and pins the PLE table with
-`LimitMEMLOCK=infinity`. The paths in the unit are machine-specific; adjust them if the checkout or
-model files move.
+The fork runs the server as `amd-engine.service` from
+[`deploy/amd-engine.service`](deploy/amd-engine.service). The checked-in unit is an example: it runs
+as `youruser` and expects the checkout under `/home/youruser` — replace both. It preloads the model
+at start, keeps it warm, restarts on failure, and pins the PLE table with `LimitMEMLOCK=infinity`.
 
 ```sh
 sudo install -m 0644 deploy/amd-engine.service /etc/systemd/system/amd-engine.service
@@ -267,7 +279,7 @@ machine with the card:
 
 ```text
 Set up the AMD-Engine inference engine from
-https://github.com/Maggus407/AMD-XTX-Qwen4-Engine on this machine and get one chat completion out
+https://github.com/updatedennismwangi/AMD-XTX-Qwen4-Engine on this machine and get one chat completion out
 of it. Work step by step and stop at the first step that fails; explain what failed instead of
 working around it.
 
@@ -309,5 +321,5 @@ Steps:
 
 ## Licence
 
-MIT (declared in `Cargo.toml`). The design draws on llama.cpp and Strata (both MIT) and hipfire
-(Apache-2.0).
+MIT — see [`LICENSE`](LICENSE) (© 2026 Maggus407; fork changes © 2026 updatedennismwangi). The
+design draws on llama.cpp and Strata (both MIT) and hipfire (Apache-2.0).
