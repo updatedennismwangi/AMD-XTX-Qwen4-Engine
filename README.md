@@ -97,10 +97,6 @@ The 31K code workload makes 3.03 tokens per round at depth 3 versus 2.52 at dept
 acceptance difference is inside run-to-run noise. The idle profile holds the model, vision tower and
 524K K/V cache in 19.27 GiB of VRAM and leaves 4.66 GiB free.
 
-The first request after a prefix-cache resume reports live prefill over the **newly decoded tokens only**,
-not the reused prefix. `timings.prompt_per_second` and the console therefore agree; `prompt_done` in the
-WebSocket snapshot remains the absolute prompt position for the progress bar.
-
 **Long-context retrieval** on this profile, checked 2026-12-10 with `tools/needle.py` (G1 / T4): 12 of
 12 needles found at 32K / 64K / 128K / 250K tokens with the passphrase at 90 / 50 / 10 % of a
 llama.cpp source haystack, and one request at **480,355 tokens** (92 % of the context) with the needle
